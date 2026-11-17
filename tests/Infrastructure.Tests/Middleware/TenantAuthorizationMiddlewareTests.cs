@@ -313,6 +313,27 @@ public class TenantAuthorizationMiddlewareTests
         Assert.NotEqual(StatusCodes.Status403Forbidden, ctx.Response.StatusCode);
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // An allow-list entry is an (issuer tenant, client id) pair. Client ids are unique per tenant
+    // only, so a tenant admin of A can create a client with an allow-listed id; its token is issued for A
+    // and must not reach another tenant.
+    // ---------------------------------------------------------------------------------------------
+
+    [Fact]
+    public void AllowListedClientId_IssuedForAnotherTenantThanTheSystemTenant_IsDeniedWhenEnforcing()
+    {
+        var context = CreateContext(ServiceToken("octo-ai-adapter", ForeignTenant));
+
+        var (nextCalled, ctx, _) = Invoke(context, new TenantAuthorizationOptions
+        {
+            ServiceTokenEnforcement = ServiceTokenTenantEnforcementMode.Enforce,
+            CrossTenantServiceClientIds = { "octo-ai-adapter" }
+        });
+
+        Assert.False(nextCalled);
+        Assert.Equal(StatusCodes.Status403Forbidden, ctx.Response.StatusCode);
+    }
+
     [Fact]
     public void AllowList_MatchesCaseInsensitivelyAndByPrefixPattern()
     {

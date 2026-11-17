@@ -35,6 +35,7 @@ public class CkMethodCallerTenantCheckTests
         { "service of the call tenant", Token(("client_id", "svc"), ("tenant_id", CallTenant)), null },
         { "service of another tenant", Token(("client_id", "svc"), ("tenant_id", "tenant-b")), CkMethodTokenReasons.TenantNotAllowed },
         { "allow-listed service of another tenant", Token(("client_id", "allowed-service"), ("tenant_id", "tenant-b")), null },
+        { "allow-listed client id issued for an unlisted tenant", Token(("client_id", "allowed-service"), ("tenant_id", "tenant-c")), CkMethodTokenReasons.TenantNotAllowed },
         { "token without sub and client_id", Token(("tenant_id", CallTenant)), CkMethodTokenReasons.TokenInvalid },
         { "principal built by a service", new CkMethodPrincipal("job", [], ["octo_api"]), null },
         { "no principal", null, null }
