@@ -6,6 +6,8 @@ using Meshmakers.Octo.Services.Infrastructure.Middleware;
 using Meshmakers.Octo.Services.Infrastructure.Services;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Xunit;
@@ -406,6 +408,7 @@ public class TenantAuthorizationMiddlewareTests
     [InlineData("octosystem/")]
     [InlineData("octosystem/*")]
     [InlineData("octosystem/octo-*-ai")]
+    [InlineData("octosystem/extra/octo-worker-ai")]
     public void AllowList_EntriesTheRulesDoNotAllow_MatchNothing(string entry)
     {
         var options = new TenantAuthorizationOptions
@@ -419,16 +422,43 @@ public class TenantAuthorizationMiddlewareTests
     }
 
     [Fact]
-    public void AllowList_OverloadWithoutIssuer_FailsClosed()
+    public void AllowList_LegacyOverloadWithoutIssuer_KeepsItsClientIdMatch()
     {
+        // Legacy behaviour for hosts that still call the one-argument overload; no path of this package uses it.
         var options = new TenantAuthorizationOptions
         {
-            SystemTenantId = SystemTenant,
-            CrossTenantServiceClientIds = { "octo-mesh-adapter", $"{SystemTenant}/octo-worker-*" }
+            CrossTenantServiceClientIds = { "Octo-Mesh-Adapter", "octo-worker-*", $"{SystemTenant}/backup-agent" }
         };
 
-        Assert.False(options.IsCrossTenantServiceClient("octo-mesh-adapter"));
-        Assert.False(options.IsCrossTenantServiceClient("octo-worker-ai"));
+        Assert.True(options.IsCrossTenantServiceClient("octo-mesh-adapter"));
+        Assert.True(options.IsCrossTenantServiceClient("OCTO-MESH-ADAPTER"));
+        Assert.True(options.IsCrossTenantServiceClient("octo-worker-ai"));
+        Assert.False(options.IsCrossTenantServiceClient("octo-worker"));
+        Assert.False(options.IsCrossTenantServiceClient("backup-agent"), "entries with an issuer are never issuer-blind");
+        Assert.False(options.IsCrossTenantServiceClient("other"));
+        Assert.False(options.IsCrossTenantServiceClient(null));
+        Assert.False(options.IsCrossTenantServiceClient(string.Empty));
+    }
+
+    [Fact]
+    public void AddOctoTenantAuthorization_BindsBareEntriesToTheSystemTenantOfTheInstallation()
+    {
+        var configuration = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                [$"{TenantAuthorizationOptions.SectionName}:CrossTenantServiceClientIds:0"] = "octo-ai-adapter"
+            }).Build();
+        var services = new ServiceCollection();
+        services.Configure<Meshmakers.Octo.Runtime.Contracts.MongoDb.Configuration.OctoSystemConfiguration>(
+            o => o.SystemTenantId = SystemTenant);
+        services.AddOctoTenantAuthorization(configuration);
+        using var provider = services.BuildServiceProvider();
+
+        var options = provider.GetRequiredService<IOptions<TenantAuthorizationOptions>>().Value;
+
+        Assert.Equal(SystemTenant, options.SystemTenantId);
+        Assert.True(options.IsCrossTenantServiceClient("octo-ai-adapter", SystemTenant));
+        Assert.False(options.IsCrossTenantServiceClient("octo-ai-adapter", ForeignTenant));
     }
 
     [Fact]

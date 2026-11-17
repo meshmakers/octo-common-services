@@ -196,12 +196,15 @@ id in their own tenant and pass every other tenant's gate.
 
 Client ids and tenant ids compare case-insensitively. An entry the rules do not allow **matches
 nothing**: `*` as the issuer tenant, a pattern without an explicit issuer tenant (`octo-worker-*`, a
-lone `*`), a `*` anywhere but at the end of the client part, an empty part. A token without
-`tenant_id` matches no entry, because its issuer cannot be proven; without a system tenant (no
+lone `*`), a `*` anywhere but at the end of the client part, more than one `/`, an empty part. A token without
+`tenant_id` matches no entry, because its issuer cannot be proven. `TenantAuthorization:SystemTenantId` overrides the
+system tenant of bare entries; when it is not set the configurator takes `System:SystemTenantId`. Without a system tenant (no
 `TenantAuthorizationSystemTenantConfigurator` registered) bare entries match nothing. The
 configurator is registered by `AddOctoTenantAuthorization`, `AddOctoServiceInfrastructure`,
 `AddOctoTenantGenerationCheck` and the CK method registrations. The same pairing applies to the HTTP
-gate, the tenant-not-found answer, the generation check and the CK method caller rule.
+gate, the tenant-not-found answer, the generation check and the CK method caller rule. The one-argument
+`IsCrossTenantServiceClient(clientId)` is legacy and issuer-blind; it stays only until the hosts that still call it have
+moved to the two-argument overload, then it fails closed or is removed.
 🔴 Never list the per-tenant pipeline service accounts (`octo-pipeline-sa-*`) there — they belong to
 exactly one tenant. An allow-list entry is a permanent hole, not a migration aid: use `LogOnly` for
 the migration.

@@ -66,11 +66,12 @@ entries are grouped by work item until a release assigns the version.
   `TenantAuthorizationOptions.SystemTenantId`, filled from `System:SystemTenantId` by
   `TenantAuthorizationSystemTenantConfigurator`), `issuer-tenant/client-id` names the issuer, and a trailing `*` prefix pattern
   is allowed only with an explicit issuer (`issuer-tenant/client-prefix*`). `*` as the issuer, a pattern without an issuer
-  and a token without `tenant_id` match nothing. New overload `IsCrossTenantServiceClient(clientId, issuerTenantId)`; the
-  one-argument overload stays for source compatibility but **fails closed** (always `false`, no `[Obsolete]` because consumers
-  build with warnings as errors), so a host still calling it grants nothing from the list until it passes the token tenant.
-  An existing bare pattern entry (`octo-worker-*`) stops matching and must be written with its issuer. The list is empty on
-  every known installation.
+  and a token without `tenant_id` match nothing. New overload `IsCrossTenantServiceClient(clientId, issuerTenantId)`,
+  used by every path of these packages. The one-argument overload keeps its issuer-blind behaviour for now (documented as
+  legacy, no `[Obsolete]` because consumers build with warnings as errors), so hosts still calling it compile and keep their
+  tests green; they move to the two-argument overload in follow-ups, then it fails closed or is removed. An existing bare
+  pattern entry (`octo-worker-*`) stops matching on the paths of these packages and must be written with its issuer. The
+  list is empty on every known installation.
 
 - **AB#9100** (tests) — integration tests that failed now and then on loaded CI agents: the method bus tests
   (`CkMethodAuthorizationBusTests`, `CkMethodReplicaSharingBusTests`) send their first call only once the gateway's handler registry

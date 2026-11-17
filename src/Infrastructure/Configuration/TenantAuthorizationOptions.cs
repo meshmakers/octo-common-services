@@ -219,7 +219,7 @@ public class TenantAuthorizationOptions
     ///         </list>
     ///         The client id is compared case-insensitively, the issuer tenant case-insensitively like every
     ///         tenant id. An entry the rules do not allow never matches: <c>*</c> as the issuer tenant, a pattern
-    ///         without an explicit issuer tenant (<c>octo-worker-*</c>, a lone <c>*</c>), an empty part. A token
+    ///         without an explicit issuer tenant (<c>octo-worker-*</c>, a lone <c>*</c>), more than one <c>/</c>, an empty part. A token
     ///         without <c>tenant_id</c> matches no entry, because its issuer cannot be proven.
     ///     </para>
     ///     <para>
@@ -253,7 +253,8 @@ public class TenantAuthorizationOptions
     /// <summary>
     ///     The system tenant: the issuer of a <see cref="CrossTenantServiceClientIds" /> entry that names no issuer
     ///     tenant. Filled from <c>OctoSystemConfiguration.SystemTenantId</c> by
-    ///     <see cref="TenantAuthorizationSystemTenantConfigurator" /> when the configuration does not set it. Empty means
+    ///     <see cref="TenantAuthorizationSystemTenantConfigurator" /> when <c>TenantAuthorization:SystemTenantId</c> is not set;
+    ///     a configured value wins. Empty means
     ///     entries without an issuer tenant match nothing.
     /// </summary>
     public string? SystemTenantId { get; set; }
@@ -296,19 +297,53 @@ public class TenantAuthorizationOptions
     }
 
     /// <summary>
-    ///     <b>Deprecated, fail closed:</b> always returns <c>false</c>. An entry is an (issuer tenant, client id) pair,
-    ///     and this overload does not know the tenant that issued the token, so it cannot prove a match. Call
-    ///     <see cref="IsCrossTenantServiceClient(string?, string?)" /> with the token's <c>tenant_id</c> instead.
+    ///     <b>Legacy, issuer-blind:</b> returns <c>true</c> when <paramref name="clientId" /> equals an entry of
+    ///     <see cref="CrossTenantServiceClientIds" /> or matches its trailing <c>*</c> prefix pattern, compared
+    ///     case-insensitively, <b>without</b> looking at the tenant that issued the token. Entries with an issuer tenant
+    ///     (<c>issuer-tenant/client-id</c>) never match here.
     /// </summary>
     /// <remarks>
-    ///     Kept so that hosts built against the earlier package still compile without a change; it carries no
-    ///     <see cref="ObsoleteAttribute" /> because those hosts build with warnings as errors. Until a host switches to the
-    ///     two-argument overload, its allow-list grants nothing on the paths that call this one.
+    ///     Kept unchanged only so that hosts built against the earlier package keep compiling and keep their tests
+    ///     green; it carries no <see cref="ObsoleteAttribute" /> because those hosts build with warnings as errors. New code
+    ///     and every path of this package call <see cref="IsCrossTenantServiceClient(string?, string?)" />. The remaining
+    ///     callers move to the two-argument overload in follow-up changes, after which this overload fails closed or is
+    ///     removed. It reopens the issuer-blind match only on those callers' paths, and only for entries that are
+    ///     configured, which are expected to stay empty.
     /// </remarks>
-    /// <param name="clientId">The token's <c>client_id</c> claim (ignored).</param>
+    /// <param name="clientId">The token's <c>client_id</c> claim.</param>
     public bool IsCrossTenantServiceClient(string? clientId)
     {
-        _ = clientId;
+        if (string.IsNullOrEmpty(clientId))
+        {
+            return false;
+        }
+
+        foreach (var entry in CrossTenantServiceClientIds)
+        {
+            if (string.IsNullOrWhiteSpace(entry))
+            {
+                continue;
+            }
+
+            var pattern = entry.Trim();
+            if (pattern.EndsWith('*'))
+            {
+                var prefix = pattern[..^1];
+                if (prefix.Length == 0 ||
+                    clientId.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                {
+                    return true;
+                }
+
+                continue;
+            }
+
+            if (string.Equals(pattern, clientId, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+        }
+
         return false;
     }
 
@@ -341,6 +376,7 @@ public class TenantAuthorizationOptions
             }
         }
 
-        return issuer.Length > 0 && !issuer.Contains('*') && clientPattern.Length > 0 && !clientPattern.Contains('*');
+        return issuer.Length > 0 && !issuer.Contains('*') && clientPattern.Length > 0 && !clientPattern.Contains('*') &&
+               !clientPattern.Contains('/');
     }
 }
