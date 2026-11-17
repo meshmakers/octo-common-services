@@ -168,6 +168,7 @@ public sealed class TenantAuthorizationMiddlewareMetricsTests : IDisposable
         var (nextCalled, _) = Invoke(ServiceToken("ai-worker", "systemtenant"), new TenantAuthorizationOptions
         {
             ServiceTokenEnforcement = ServiceTokenTenantEnforcementMode.Enforce,
+            SystemTenantId = "systemtenant",
             CrossTenantServiceClientIds = ["ai-worker"]
         });
 

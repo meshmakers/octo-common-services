@@ -40,6 +40,7 @@ nothing dispatched.
 | C01 | unauthenticated principal; forged Caller member in the GraphQL input | gateway, GraphQL | METHOD_FORBIDDEN / not-authorized; input member rejected by validation | none |
 | C02 | token of another tenant, parent tenant, token replayed for another tenant | bus; HTTP (gate Enforce) | METHOD_FORBIDDEN / tenant-not-allowed; HTTP 403 | none |
 | C02d | token of another tenant (user, or service not on the allow-list) with the HTTP gate in LogOnly | in-process transport (`CkMethodCallerTenantTests`) | METHOD_FORBIDDEN / tenant-not-allowed before the handler; allow-listed service passes | none |
+| C02e | service token of an allow-listed client id created in another tenant than the entry's issuer (or without `tenant_id`) | in-process transport, caller rule (`CkMethodCallerTenantTests`, `CkMethodCallerTenantCheckTests`); HTTP gate (`TenantAuthorizationMiddlewareTests`) | METHOD_FORBIDDEN / tenant-not-allowed before the handler; HTTP 403. An entry is an (issuer tenant, client id) pair, a bare entry means the system tenant | none |
 | C03 | expired token | bus; HTTP | METHOD_FORBIDDEN / token-expired; HTTP 401 | none |
 | C04 | wrong or missing audience | bus (audience configured) | METHOD_FORBIDDEN / audience-mismatch | none |
 | C05 | wrong signature (foreign key same kid, unknown kid, flipped signature, tampered payload) | bus; HTTP | METHOD_FORBIDDEN / token-invalid; HTTP 401 | none |

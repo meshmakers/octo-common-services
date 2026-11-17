@@ -191,7 +191,7 @@ public class CkMethodCallerTenantGenerationTests
         TenantGenerationEnforcementMode mode)
     {
         var options = new TenantAuthorizationOptions { TenantGenerationEnforcement = mode };
-        options.CrossTenantServiceClientIds.Add(CrossClient);
+        options.CrossTenantServiceClientIds.Add($"othertenant/{CrossClient}");
         var reader = new StubReader(c switch
         {
             Case.NotChecked => null,

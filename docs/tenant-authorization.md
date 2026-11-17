@@ -181,8 +181,27 @@ the exemption was believed to exist for already mint **tenant-bound** tokens, ve
 So once identity stamps `tenant_id`, both pass the match on their own and need no entry.
 `CrossTenantServiceClientIds` remains only as an escape hatch for a service that genuinely fans out
 across tenants with one token — none is known today. It is **configuration, not a hard-coded list**
-(client ids differ per environment and a hard-coded list would need a release to change); entries
-match case-insensitively and a trailing `*` matches a prefix.
+(client ids differ per environment and a hard-coded list would need a release to change).
+
+**Every entry is an (issuer tenant, client id) pair.** It matches a service token only when both its
+`client_id` and its `tenant_id` (the tenant that issued the token) match. Client ids are unique per
+tenant only: matched by `client_id` alone, a tenant administrator could create a client with a listed
+id in their own tenant and pass every other tenant's gate.
+
+| Entry | Matches a token of | Example |
+|---|---|---|
+| `client-id` | that client, issued for the system tenant (`TenantAuthorizationOptions.SystemTenantId`, filled from `System:SystemTenantId` by `TenantAuthorizationSystemTenantConfigurator`) | `octo-ai-adapter` |
+| `issuer-tenant/client-id` | that client, issued for `issuer-tenant` | `octosystem/octo-ai-adapter` |
+| `issuer-tenant/client-prefix*` | a client whose id starts with the prefix, issued for `issuer-tenant` | `octosystem/octo-worker-*` |
+
+Client ids and tenant ids compare case-insensitively. An entry the rules do not allow **matches
+nothing**: `*` as the issuer tenant, a pattern without an explicit issuer tenant (`octo-worker-*`, a
+lone `*`), a `*` anywhere but at the end of the client part, an empty part. A token without
+`tenant_id` matches no entry, because its issuer cannot be proven; without a system tenant (no
+`TenantAuthorizationSystemTenantConfigurator` registered) bare entries match nothing. The
+configurator is registered by `AddOctoTenantAuthorization`, `AddOctoServiceInfrastructure`,
+`AddOctoTenantGenerationCheck` and the CK method registrations. The same pairing applies to the HTTP
+gate, the tenant-not-found answer, the generation check and the CK method caller rule.
 🔴 Never list the per-tenant pipeline service accounts (`octo-pipeline-sa-*`) there — they belong to
 exactly one tenant. An allow-list entry is a permanent hole, not a migration aid: use `LogOnly` for
 the migration.

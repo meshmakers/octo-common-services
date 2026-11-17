@@ -78,7 +78,7 @@ internal static class CkMethodCallerTenantRule
             return CkMethodCallerTenantVerdict.NoIdentity;
         }
 
-        return tenantMatches || tenantOptions.IsCrossTenantServiceClient(clientId)
+        return tenantMatches || tenantOptions.IsCrossTenantServiceClient(clientId, tokenTenantId)
             ? CkMethodCallerTenantVerdict.Allowed
             : CkMethodCallerTenantVerdict.ServiceTenantMismatch;
     }
@@ -162,7 +162,7 @@ internal static class CkMethodCallerTenantRule
 
         var isCrossTenantClient = string.IsNullOrWhiteSpace(subjectId) &&
                                   !string.Equals(tokenTenantId, callTenantId, StringComparison.OrdinalIgnoreCase) &&
-                                  tenantOptions.IsCrossTenantServiceClient(clientId);
+                                  tenantOptions.IsCrossTenantServiceClient(clientId, tokenTenantId);
         if (isCrossTenantClient)
         {
             return TenantGenerationDecision.Allow;

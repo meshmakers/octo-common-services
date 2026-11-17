@@ -22,7 +22,7 @@ public class CkMethodCallerTenantCheckTests
     private static TenantAuthorizationOptions Options()
     {
         var options = new TenantAuthorizationOptions();
-        options.CrossTenantServiceClientIds.Add("allowed-service");
+        options.CrossTenantServiceClientIds.Add("tenant-b/allowed-service");
         return options;
     }
 

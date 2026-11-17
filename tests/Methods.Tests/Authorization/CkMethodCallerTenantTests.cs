@@ -50,7 +50,10 @@ public class CkMethodCallerTenantTests
         { null, "some-svc", OtherTenant, nameof(CkMethodCallerTenantVerdict.ServiceTenantMismatch) },
         { null, "some-svc", null, nameof(CkMethodCallerTenantVerdict.ServiceTenantMismatch) },
         { null, AllowedService, OtherTenant, nameof(CkMethodCallerTenantVerdict.Allowed) },
-        { null, AllowedService, null, nameof(CkMethodCallerTenantVerdict.Allowed) },
+        // the allow-list entry is bound to its issuer tenant (bare entry = system tenant); a token of
+        // the allow-listed client id issued for any other tenant, or without tenant_id, is not widened
+        { null, AllowedService, "foreign-tenant", nameof(CkMethodCallerTenantVerdict.ServiceTenantMismatch) },
+        { null, AllowedService, null, nameof(CkMethodCallerTenantVerdict.ServiceTenantMismatch) },
         // neither sub nor client_id: cannot be attributed
         { null, null, CallTenant, nameof(CkMethodCallerTenantVerdict.NoIdentity) }
     };
@@ -60,7 +63,7 @@ public class CkMethodCallerTenantTests
     public void TheRule_IsTheOneOfTheBusHost(string? subjectId, string? clientId, string? tokenTenant,
         string expected)
     {
-        var options = new TenantAuthorizationOptions();
+        var options = new TenantAuthorizationOptions { SystemTenantId = OtherTenant };
         options.CrossTenantServiceClientIds.Add(AllowedService);
 
         Assert.Equal(Enum.Parse<CkMethodCallerTenantVerdict>(expected), CkMethodCallerTenantRule.Evaluate(subjectId, clientId, tokenTenant, CallTenant, options));
@@ -128,18 +131,31 @@ public class CkMethodCallerTenantTests
         Assert.Equal(1, handler.Calls);
     }
 
+    [Fact]
+    public async Task AnAllowListedServiceToken_OfTheSystemTenant_KeepsWorkingAcrossTenants()
+    {
+        // OtherTenant is the system tenant here (OctoSystemConfiguration default, compared case-insensitively).
+        var handler = new ChangePasswordHandler();
+        await using var host = await Host.StartAsync(handler, m => m.Handle<ChangePasswordHandler>(TestData.MethodId));
+
+        var response = await host.CallAsync(CkMethodPrincipal.FromClaimsPrincipal(Service(AllowedService, OtherTenant)));
+
+        Assert.True(response.Success, Json(response));
+        Assert.Equal(1, handler.Calls);
+    }
+
     [Theory]
-    [InlineData(OtherTenant)]
+    [InlineData("foreign-tenant")]
     [InlineData(null)]
-    public async Task AnAllowListedServiceToken_KeepsWorkingAcrossTenants(string? tokenTenant)
+    public async Task AnAllowListedClientId_IssuedForAnotherTenantOrWithoutTenant_IsRefused(string? tokenTenant)
     {
         var handler = new ChangePasswordHandler();
         await using var host = await Host.StartAsync(handler, m => m.Handle<ChangePasswordHandler>(TestData.MethodId));
 
         var response = await host.CallAsync(CkMethodPrincipal.FromClaimsPrincipal(Service(AllowedService, tokenTenant)));
 
-        Assert.True(response.Success, Json(response));
-        Assert.Equal(1, handler.Calls);
+        Assert.False(response.Success);
+        Assert.Equal(0, handler.Calls);
     }
 
     [Fact]

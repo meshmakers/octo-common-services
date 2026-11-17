@@ -80,7 +80,7 @@ public class CkMethodCallerTokenValidatorTests
 
         using var listed = new ValidatorFixture(tenantOptions: new TenantAuthorizationOptions
         {
-            CrossTenantServiceClientIds = [TokenFactory.ServiceClient]
+            CrossTenantServiceClientIds = [$"othertenant/{TokenFactory.ServiceClient}"]
         });
         var allowed = await listed.Validate(TokenFactory.Create(listed.Key, user: false, tenant: "othertenant"));
         Assert.True(allowed.IsValid);

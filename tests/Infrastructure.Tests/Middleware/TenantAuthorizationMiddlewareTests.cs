@@ -26,6 +26,7 @@ public class TenantAuthorizationMiddlewareTests
     private const string RouteTenant = "meshtest";
     private const string ForeignTenant = "othertenant";
     private const string ParentTenant = "parenttenant";
+    private const string SystemTenant = "octosystem";
 
     private static HttpContext CreateContext(IEnumerable<Claim> claims, string? routeTenantId = RouteTenant,
         bool withBearerHeader = true, bool parentTenantAdministrationEndpoint = false,
@@ -283,13 +284,14 @@ public class TenantAuthorizationMiddlewareTests
     // ---------------------------------------------------------------------------------------------
 
     [Fact]
-    public void AllowListedServiceToken_WithForeignTenant_IsAllowedWhenEnforcing()
+    public void AllowListedServiceToken_OfTheSystemTenant_IsAllowedOnAnotherTenantWhenEnforcing()
     {
-        var context = CreateContext(ServiceToken("octo-ai-adapter", ForeignTenant));
+        var context = CreateContext(ServiceToken("octo-ai-adapter", SystemTenant));
 
         var (nextCalled, ctx, logger) = Invoke(context, new TenantAuthorizationOptions
         {
             ServiceTokenEnforcement = ServiceTokenTenantEnforcementMode.Enforce,
+            SystemTenantId = SystemTenant,
             CrossTenantServiceClientIds = { "octo-ai-adapter", "octo-mesh-adapter" }
         });
 
@@ -298,25 +300,10 @@ public class TenantAuthorizationMiddlewareTests
         Assert.Empty(logger.Warnings);
     }
 
-    [Fact]
-    public void AllowListedServiceToken_WithoutTenantClaim_IsAllowedWhenEnforcing()
-    {
-        var context = CreateContext(ServiceToken("octo-mesh-adapter", null));
-
-        var (nextCalled, ctx, _) = Invoke(context, new TenantAuthorizationOptions
-        {
-            ServiceTokenEnforcement = ServiceTokenTenantEnforcementMode.Enforce,
-            CrossTenantServiceClientIds = { "octo-mesh-adapter" }
-        });
-
-        Assert.True(nextCalled);
-        Assert.NotEqual(StatusCodes.Status403Forbidden, ctx.Response.StatusCode);
-    }
-
     // ---------------------------------------------------------------------------------------------
     // An allow-list entry is an (issuer tenant, client id) pair. Client ids are unique per tenant
     // only, so a tenant admin of A can create a client with an allow-listed id; its token is issued for A
-    // and must not reach another tenant.
+    // and must not reach another tenant. A bare entry means "issued for the system tenant" (default).
     // ---------------------------------------------------------------------------------------------
 
     [Fact]
@@ -327,6 +314,7 @@ public class TenantAuthorizationMiddlewareTests
         var (nextCalled, ctx, _) = Invoke(context, new TenantAuthorizationOptions
         {
             ServiceTokenEnforcement = ServiceTokenTenantEnforcementMode.Enforce,
+            SystemTenantId = SystemTenant,
             CrossTenantServiceClientIds = { "octo-ai-adapter" }
         });
 
@@ -335,20 +323,128 @@ public class TenantAuthorizationMiddlewareTests
     }
 
     [Fact]
-    public void AllowList_MatchesCaseInsensitivelyAndByPrefixPattern()
+    public void AllowListedClientId_WithoutTenantClaim_IsDeniedWhenEnforcing()
+    {
+        // Without tenant_id the issuer cannot be proven, so the entry cannot apply.
+        var context = CreateContext(ServiceToken("octo-mesh-adapter", null));
+
+        var (nextCalled, ctx, _) = Invoke(context, new TenantAuthorizationOptions
+        {
+            ServiceTokenEnforcement = ServiceTokenTenantEnforcementMode.Enforce,
+            SystemTenantId = SystemTenant,
+            CrossTenantServiceClientIds = { "octo-mesh-adapter" }
+        });
+
+        Assert.False(nextCalled);
+        Assert.Equal(StatusCodes.Status403Forbidden, ctx.Response.StatusCode);
+    }
+
+    [Fact]
+    public void AllowList_BareEntry_MatchesTheClientIdIssuedForTheSystemTenantOnly()
     {
         var options = new TenantAuthorizationOptions
         {
-            CrossTenantServiceClientIds = { "Octo-Mesh-Adapter", "octo-worker-*" }
+            SystemTenantId = SystemTenant,
+            CrossTenantServiceClientIds = { "Octo-Mesh-Adapter" }
         };
 
-        Assert.True(options.IsCrossTenantServiceClient("octo-mesh-adapter"));
-        Assert.True(options.IsCrossTenantServiceClient("OCTO-MESH-ADAPTER"));
-        Assert.True(options.IsCrossTenantServiceClient("octo-worker-ai"));
-        Assert.False(options.IsCrossTenantServiceClient("octo-worker"));
-        Assert.False(options.IsCrossTenantServiceClient("other"));
-        Assert.False(options.IsCrossTenantServiceClient(null));
-        Assert.False(options.IsCrossTenantServiceClient(string.Empty));
+        Assert.True(options.IsCrossTenantServiceClient("octo-mesh-adapter", SystemTenant));
+        Assert.True(options.IsCrossTenantServiceClient("OCTO-MESH-ADAPTER", "OctoSystem"));
+        Assert.False(options.IsCrossTenantServiceClient("octo-mesh-adapter", ForeignTenant));
+        Assert.False(options.IsCrossTenantServiceClient("octo-mesh-adapter", null));
+        Assert.False(options.IsCrossTenantServiceClient("other", SystemTenant));
+        Assert.False(options.IsCrossTenantServiceClient(null, SystemTenant));
+        Assert.False(options.IsCrossTenantServiceClient(string.Empty, SystemTenant));
+    }
+
+    [Fact]
+    public void AllowList_BareEntry_WithoutSystemTenant_MatchesNothing()
+    {
+        var options = new TenantAuthorizationOptions { CrossTenantServiceClientIds = { "octo-mesh-adapter" } };
+
+        Assert.False(options.IsCrossTenantServiceClient("octo-mesh-adapter", SystemTenant));
+        Assert.False(options.IsCrossTenantServiceClient("octo-mesh-adapter", ForeignTenant));
+    }
+
+    [Fact]
+    public void AllowList_EntryWithIssuer_MatchesThatIssuerOnly()
+    {
+        var options = new TenantAuthorizationOptions
+        {
+            SystemTenantId = SystemTenant,
+            CrossTenantServiceClientIds = { $"{ParentTenant}/backup-agent" }
+        };
+
+        Assert.True(options.IsCrossTenantServiceClient("backup-agent", ParentTenant));
+        Assert.True(options.IsCrossTenantServiceClient("Backup-Agent", "ParentTenant"));
+        Assert.False(options.IsCrossTenantServiceClient("backup-agent", SystemTenant));
+        Assert.False(options.IsCrossTenantServiceClient("backup-agent", ForeignTenant));
+    }
+
+    [Fact]
+    public void AllowList_PrefixPattern_MatchesOnlyTokensOfTheNamedIssuer()
+    {
+        var options = new TenantAuthorizationOptions
+        {
+            SystemTenantId = SystemTenant,
+            CrossTenantServiceClientIds = { $"{SystemTenant}/octo-worker-*" }
+        };
+
+        Assert.True(options.IsCrossTenantServiceClient("octo-worker-ai", SystemTenant));
+        Assert.False(options.IsCrossTenantServiceClient("octo-worker", SystemTenant));
+        Assert.False(options.IsCrossTenantServiceClient("octo-worker-ai", ForeignTenant));
+        Assert.False(options.IsCrossTenantServiceClient("octo-worker-ai", null));
+    }
+
+    [Theory]
+    [InlineData("octo-worker-*")]
+    [InlineData("*")]
+    [InlineData("*/octo-worker-ai")]
+    [InlineData("*/*")]
+    [InlineData("octo*/octo-worker-ai")]
+    [InlineData("/octo-worker-ai")]
+    [InlineData("octosystem/")]
+    [InlineData("octosystem/*")]
+    [InlineData("octosystem/octo-*-ai")]
+    public void AllowList_EntriesTheRulesDoNotAllow_MatchNothing(string entry)
+    {
+        var options = new TenantAuthorizationOptions
+        {
+            SystemTenantId = SystemTenant,
+            CrossTenantServiceClientIds = { entry }
+        };
+
+        Assert.False(options.IsCrossTenantServiceClient("octo-worker-ai", SystemTenant));
+        Assert.False(options.IsCrossTenantServiceClient("octo-worker-ai", ForeignTenant));
+    }
+
+    [Fact]
+    public void AllowList_OverloadWithoutIssuer_FailsClosed()
+    {
+        var options = new TenantAuthorizationOptions
+        {
+            SystemTenantId = SystemTenant,
+            CrossTenantServiceClientIds = { "octo-mesh-adapter", $"{SystemTenant}/octo-worker-*" }
+        };
+
+        Assert.False(options.IsCrossTenantServiceClient("octo-mesh-adapter"));
+        Assert.False(options.IsCrossTenantServiceClient("octo-worker-ai"));
+    }
+
+    [Fact]
+    public void SystemTenantConfigurator_FillsTheSystemTenantOnlyWhenNotConfigured()
+    {
+        var configurator = new TenantAuthorizationSystemTenantConfigurator(Microsoft.Extensions.Options.Options.Create(
+            new Meshmakers.Octo.Runtime.Contracts.MongoDb.Configuration.OctoSystemConfiguration
+                { SystemTenantId = SystemTenant }));
+        var unset = new TenantAuthorizationOptions();
+        var configured = new TenantAuthorizationOptions { SystemTenantId = "other-system" };
+
+        configurator.PostConfigure(null, unset);
+        configurator.PostConfigure(null, configured);
+
+        Assert.Equal(SystemTenant, unset.SystemTenantId);
+        Assert.Equal("other-system", configured.SystemTenantId);
     }
 
     // ---------------------------------------------------------------------------------------------

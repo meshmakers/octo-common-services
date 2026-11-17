@@ -180,7 +180,7 @@ internal class TenantAuthorizationMiddleware(
             // its token tenant (normally the system tenant) is not checked.
             var isCrossTenantClient =
                 !string.Equals(tokenTenantId, tenantId, StringComparison.OrdinalIgnoreCase) &&
-                options.Value.IsCrossTenantServiceClient(clientId);
+                options.Value.IsCrossTenantServiceClient(clientId, tokenTenantId);
             if (!isCrossTenantClient && !await AllowTenantGenerationAsync(context, tokenTenantId, clientId))
             {
                 return;
@@ -449,8 +449,9 @@ internal class TenantAuthorizationMiddleware(
             return true;
         }
 
-        // Explicitly allowed to work across tenants — the multi-tenant platform workers.
-        if (settings.IsCrossTenantServiceClient(clientId))
+        // Explicitly allowed to work across tenants — the multi-tenant platform workers, bound to the tenant that
+        // issued their token.
+        if (settings.IsCrossTenantServiceClient(clientId, context.User.FindFirstValue(TenantIdClaimType)))
         {
             logger.LogDebug(
                 "Service token of client '{ClientId}' is allow-listed for cross-tenant access; tenant '{RouteTenantId}' not checked",
@@ -592,7 +593,7 @@ internal class TenantAuthorizationMiddleware(
                 denial = UserTokenDenialMessage(routeTenantId, tokenTenantId,
                     context.Items.ContainsKey(ParentAdministrationItemKey));
             }
-            else if (!options.Value.IsCrossTenantServiceClient(clientId))
+            else if (!options.Value.IsCrossTenantServiceClient(clientId, tokenTenantId))
             {
                 denial = ServiceTokenDenialMessage(routeTenantId, tokenTenantId);
             }

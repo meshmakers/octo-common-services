@@ -204,6 +204,7 @@ public class TenantAuthorizationMiddlewareGenerationTests
     public void AllowListedCrossTenantClient_OnAnotherTenant_IsUnchanged_AndItsTokenTenantNotChecked()
     {
         using var f = new GenerationFixture(TenantGenerationEnforcementMode.Enforce);
+        f.Options.SystemTenantId = "octosystem";
         f.Options.CrossTenantServiceClientIds.Add("platform-worker");
         f.Lifecycle.Set("octosystem", NewCreated);
         f.Lifecycle.Set(Tenant, NewCreated);

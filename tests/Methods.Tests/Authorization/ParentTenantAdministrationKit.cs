@@ -75,7 +75,7 @@ internal static class ParentTenantAdministrationKit
             ServiceTokenEnforcement = ServiceTokenTenantEnforcementMode.Enforce,
             UserTokenEnforcement = UserTokenTenantEnforcementMode.Enforce
         };
-        options.CrossTenantServiceClientIds.Add(CrossClient);
+        options.CrossTenantServiceClientIds.Add($"{Parent}/{CrossClient}");
         return options;
     }
 

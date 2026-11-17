@@ -181,6 +181,7 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddOctoTenantGenerationCheck(this IServiceCollection services)
     {
         services.AddOptions<TenantAuthorizationOptions>();
+        services.AddTenantAuthorizationSystemTenant();
         services.TryAddSingleton<TenantGenerationMetrics>();
         services.TryAddSingleton<ITenantGenerationReader, TenantGenerationReader>();
         services.TryAddSingleton<ITenantGenerationCheck, TenantGenerationCheck>();
@@ -235,6 +236,17 @@ public static class ServiceCollectionExtensions
     private static IServiceCollection AddTenantAuthorizationMetrics(this IServiceCollection services)
     {
         services.TryAddSingleton<TenantAuthorizationMetrics>();
+        return services.AddTenantAuthorizationSystemTenant();
+    }
+
+    /// <summary>
+    ///     Binds the issuer of <see cref="TenantAuthorizationOptions.CrossTenantServiceClientIds" /> entries without an
+    ///     issuer tenant to the system tenant (<see cref="TenantAuthorizationSystemTenantConfigurator" />). Idempotent.
+    /// </summary>
+    public static IServiceCollection AddTenantAuthorizationSystemTenant(this IServiceCollection services)
+    {
+        services.TryAddEnumerable(ServiceDescriptor
+            .Singleton<IPostConfigureOptions<TenantAuthorizationOptions>, TenantAuthorizationSystemTenantConfigurator>());
         return services;
     }
 }

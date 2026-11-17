@@ -203,11 +203,30 @@ public class TenantAuthorizationOptions
     public TimeSpan TenantGenerationCacheDuration { get; set; } = TimeSpan.FromSeconds(30);
 
     /// <summary>
-    ///     Client ids of service clients that genuinely fan out across tenants with a single token and
-    ///     are therefore exempt from the tenant match. Matched case-insensitively against the token's
-    ///     <c>client_id</c> claim.
+    ///     Service clients that genuinely fan out across tenants with a single token and are therefore exempt
+    ///     from the tenant match. Every entry is an <b>(issuer tenant, client id)</b> pair: it matches a token
+    ///     only when the token's <c>client_id</c> and its <c>tenant_id</c> (the tenant the token was issued
+    ///     for) both match.
     /// </summary>
     /// <remarks>
+    ///     <para>
+    ///         Entry forms:
+    ///         <list type="bullet">
+    ///             <item><c>client-id</c> - issued for the system tenant (<see cref="SystemTenantId" />).</item>
+    ///             <item><c>issuer-tenant/client-id</c> - issued for <c>issuer-tenant</c>.</item>
+    ///             <item><c>issuer-tenant/client-prefix*</c> - a client id prefix, for client families whose ids
+    ///             carry a generated suffix. Only with an explicit issuer tenant.</item>
+    ///         </list>
+    ///         The client id is compared case-insensitively, the issuer tenant case-insensitively like every
+    ///         tenant id. An entry the rules do not allow never matches: <c>*</c> as the issuer tenant, a pattern
+    ///         without an explicit issuer tenant (<c>octo-worker-*</c>, a lone <c>*</c>), an empty part. A token
+    ///         without <c>tenant_id</c> matches no entry, because its issuer cannot be proven.
+    ///     </para>
+    ///     <para>
+    ///         Why the issuer: client ids are unique only within one tenant. Matched by <c>client_id</c> alone, a
+    ///         tenant administrator could create a client with a listed id in their own tenant and its token
+    ///         would pass every other tenant's gate.
+    ///     </para>
     ///     <para>
     ///         <b>Expected to stay empty.</b> The two consumers this exemption was believed to exist
     ///         for both mint <i>tenant-bound</i> tokens (<c>acr_values=tenant:{tenantId}</c>) and cache
@@ -220,8 +239,7 @@ public class TenantAuthorizationOptions
     ///     </para>
     ///     <para>
     ///         Deliberately configuration, not a hard-coded list: the set differs per environment, and
-    ///         a hard-coded list would have to be released to be changed. An entry may end in <c>*</c>
-    ///         to match a prefix, for client families whose ids carry a generated suffix.
+    ///         a hard-coded list would have to be released to be changed.
     ///     </para>
     ///     <para>
     ///         🔴 Never list the per-tenant pipeline service accounts here — they are provisioned one
@@ -233,43 +251,96 @@ public class TenantAuthorizationOptions
     public IList<string> CrossTenantServiceClientIds { get; set; } = new List<string>();
 
     /// <summary>
-    ///     Returns <c>true</c> when <paramref name="clientId" /> is listed in
-    ///     <see cref="CrossTenantServiceClientIds" /> (exact, case-insensitive, or by a trailing
-    ///     <c>*</c> prefix pattern).
+    ///     The system tenant: the issuer of a <see cref="CrossTenantServiceClientIds" /> entry that names no issuer
+    ///     tenant. Filled from <c>OctoSystemConfiguration.SystemTenantId</c> by
+    ///     <see cref="TenantAuthorizationSystemTenantConfigurator" /> when the configuration does not set it. Empty means
+    ///     entries without an issuer tenant match nothing.
     /// </summary>
-    public bool IsCrossTenantServiceClient(string? clientId)
+    public string? SystemTenantId { get; set; }
+
+    /// <summary>
+    ///     Returns <c>true</c> when a service token of <paramref name="clientId" /> issued for
+    ///     <paramref name="issuerTenantId" /> (its <c>tenant_id</c> claim) matches an entry of
+    ///     <see cref="CrossTenantServiceClientIds" />. <c>false</c> without a client id or without an issuer tenant.
+    /// </summary>
+    /// <param name="clientId">The token's <c>client_id</c> claim.</param>
+    /// <param name="issuerTenantId">The token's <c>tenant_id</c> claim.</param>
+    public bool IsCrossTenantServiceClient(string? clientId, string? issuerTenantId)
     {
-        if (string.IsNullOrEmpty(clientId))
+        if (string.IsNullOrEmpty(clientId) || string.IsNullOrWhiteSpace(issuerTenantId))
         {
             return false;
         }
 
         foreach (var entry in CrossTenantServiceClientIds)
         {
-            if (string.IsNullOrWhiteSpace(entry))
+            if (!TryParseEntry(entry, out var entryIssuer, out var clientPattern, out var isPrefix))
             {
                 continue;
             }
 
-            var pattern = entry.Trim();
-            if (pattern.EndsWith('*'))
+            if (!string.Equals(entryIssuer, issuerTenantId.Trim(), StringComparison.OrdinalIgnoreCase))
             {
-                var prefix = pattern[..^1];
-                if (prefix.Length == 0 ||
-                    clientId.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
-                {
-                    return true;
-                }
-
                 continue;
             }
 
-            if (string.Equals(pattern, clientId, StringComparison.OrdinalIgnoreCase))
+            if (isPrefix
+                    ? clientId.StartsWith(clientPattern, StringComparison.OrdinalIgnoreCase)
+                    : string.Equals(clientPattern, clientId, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }
         }
 
         return false;
+    }
+
+    /// <summary>
+    ///     <b>Deprecated, fail closed:</b> always returns <c>false</c>. An entry is an (issuer tenant, client id) pair,
+    ///     and this overload does not know the tenant that issued the token, so it cannot prove a match. Call
+    ///     <see cref="IsCrossTenantServiceClient(string?, string?)" /> with the token's <c>tenant_id</c> instead.
+    /// </summary>
+    /// <remarks>
+    ///     Kept so that hosts built against the earlier package still compile without a change; it carries no
+    ///     <see cref="ObsoleteAttribute" /> because those hosts build with warnings as errors. Until a host switches to the
+    ///     two-argument overload, its allow-list grants nothing on the paths that call this one.
+    /// </remarks>
+    /// <param name="clientId">The token's <c>client_id</c> claim (ignored).</param>
+    public bool IsCrossTenantServiceClient(string? clientId)
+    {
+        _ = clientId;
+        return false;
+    }
+
+    /// <summary>
+    ///     Splits one <see cref="CrossTenantServiceClientIds" /> entry into issuer tenant and client pattern. Returns
+    ///     <c>false</c> for an entry that must never match (see the remarks there).
+    /// </summary>
+    private bool TryParseEntry(string? entry, out string issuer, out string clientPattern, out bool isPrefix)
+    {
+        issuer = clientPattern = string.Empty;
+        isPrefix = false;
+        if (string.IsNullOrWhiteSpace(entry))
+        {
+            return false;
+        }
+
+        var text = entry.Trim();
+        var separator = text.IndexOf('/');
+        var explicitIssuer = separator >= 0;
+        issuer = explicitIssuer ? text[..separator].Trim() : SystemTenantId?.Trim() ?? string.Empty;
+        clientPattern = explicitIssuer ? text[(separator + 1)..].Trim() : text;
+
+        if (clientPattern.EndsWith('*'))
+        {
+            isPrefix = true;
+            clientPattern = clientPattern[..^1];
+            if (!explicitIssuer)
+            {
+                return false;
+            }
+        }
+
+        return issuer.Length > 0 && !issuer.Contains('*') && clientPattern.Length > 0 && !clientPattern.Contains('*');
     }
 }

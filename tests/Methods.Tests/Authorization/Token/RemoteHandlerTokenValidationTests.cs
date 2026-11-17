@@ -359,9 +359,14 @@ public class RemoteHandlerTokenValidationTests
         await using var provider = services.BuildServiceProvider();
 
         var result = await provider.GetRequiredService<ICkMethodCallerTokenValidator>().ValidateAsync(
+            TokenFactory.Create(key, user: false, tenant: "OctoSystem"), "meshtest", TestContext.Current.CancellationToken);
+        var foreign = await provider.GetRequiredService<ICkMethodCallerTokenValidator>().ValidateAsync(
             TokenFactory.Create(key, user: false, tenant: "othertenant"), "meshtest", TestContext.Current.CancellationToken);
 
+        // A bare entry is bound to the system tenant (registration wires the configurator): its token passes, the
+        // same client id issued for another tenant does not.
         Assert.True(result.IsValid);
+        Assert.False(foreign.IsValid);
     }
 }
 

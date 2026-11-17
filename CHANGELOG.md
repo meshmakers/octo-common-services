@@ -59,6 +59,19 @@ entries are grouped by work item until a release assigns the version.
 
 ### Fixed
 
+- **AB#9189 (security)** — `TenantAuthorization:CrossTenantServiceClientIds` matched the token's `client_id` alone, so a
+  tenant administrator could create a client with a listed id in their own tenant and its token passed every other tenant's
+  gate (HTTP gate and CK method caller rule). Every entry is now an (issuer tenant, client id) pair matched against
+  `client_id` **and** `tenant_id`: `client-id` means issued for the system tenant (new
+  `TenantAuthorizationOptions.SystemTenantId`, filled from `System:SystemTenantId` by
+  `TenantAuthorizationSystemTenantConfigurator`), `issuer-tenant/client-id` names the issuer, and a trailing `*` prefix pattern
+  is allowed only with an explicit issuer (`issuer-tenant/client-prefix*`). `*` as the issuer, a pattern without an issuer
+  and a token without `tenant_id` match nothing. New overload `IsCrossTenantServiceClient(clientId, issuerTenantId)`; the
+  one-argument overload stays for source compatibility but **fails closed** (always `false`, no `[Obsolete]` because consumers
+  build with warnings as errors), so a host still calling it grants nothing from the list until it passes the token tenant.
+  An existing bare pattern entry (`octo-worker-*`) stops matching and must be written with its issuer. The list is empty on
+  every known installation.
+
 - **AB#9100** (tests) — integration tests that failed now and then on loaded CI agents: the method bus tests
   (`CkMethodAuthorizationBusTests`, `CkMethodReplicaSharingBusTests`) send their first call only once the gateway's handler registry
   lists every handler instance they started (`HandlerReadiness`), and a failed call names its error code, parameters and the

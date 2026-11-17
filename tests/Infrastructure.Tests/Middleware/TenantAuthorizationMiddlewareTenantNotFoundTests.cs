@@ -180,7 +180,7 @@ public class TenantAuthorizationMiddlewareTenantNotFoundTests
     public async Task Allow_listed_cross_tenant_service_client_gets_404()
     {
         var context = CreateContext(ServiceToken("octo-platform-worker", ForeignTenant));
-        var options = new TenantAuthorizationOptions { CrossTenantServiceClientIds = ["octo-platform-worker"] };
+        var options = new TenantAuthorizationOptions { CrossTenantServiceClientIds = [$"{ForeignTenant}/octo-platform-worker"] };
 
         await InvokeAsync(context, TenantException.TenantDoesNotExist(RouteTenant), options);
 

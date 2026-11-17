@@ -40,6 +40,7 @@ public static class CkMethodTokenServiceCollectionExtensions
             CkMethodTokenOptionsValidator>());
         // The tenant rule shares the cross-tenant service client list with the HTTP API (section TenantAuthorization).
         services.AddOptions<TenantAuthorizationOptions>().BindConfiguration(TenantAuthorizationOptions.SectionName);
+        services.AddTenantAuthorizationSystemTenant();
         services.AddHttpClient(CkMethodTokenOptions.HttpClientName);
         services.TryAddSingleton(TimeProvider.System);
         // AB#8999: the tenant generation step of the tenant rule.
