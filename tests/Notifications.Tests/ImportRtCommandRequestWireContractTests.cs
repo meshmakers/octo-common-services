@@ -48,6 +48,27 @@ public class ImportRtCommandRequestWireContractTests
         Assert.Null(back.InitiatedBySubjectId);
         // AB#8705: no principal kind on an older message reads as Unknown (restricted types refuse it)
         Assert.Equal(RtPrincipalKind.Unknown, back.InitiatedByPrincipalKind);
+        // AB#10108: no roles on an older message read as null (the engine then fails closed on protected types)
+        Assert.Null(back.InitiatedByRoleNames);
+    }
+
+    [Fact]
+    public void InitiatedByRoleNames_RoundTrips_AndAnEmptyListStaysEmpty()
+    {
+        var withRoles = new ImportRtCommandRequest("tenant-1", ImportStrategy.Upsert, "cache-key")
+        {
+            InitiatedBySubjectId = "user-sub-1", InitiatedByRoleNames = ["NoteOwner", "Reader"]
+        };
+        var withoutRoles = withRoles with { InitiatedByRoleNames = [] };
+
+        var back = JsonSerializer.Deserialize<ImportRtCommandRequest>(JsonSerializer.Serialize(withRoles, Options),
+            Options);
+        var backEmpty = JsonSerializer.Deserialize<ImportRtCommandRequest>(
+            JsonSerializer.Serialize(withoutRoles, Options), Options);
+
+        Assert.Equal(["NoteOwner", "Reader"], back!.InitiatedByRoleNames);
+        Assert.NotNull(backEmpty!.InitiatedByRoleNames);
+        Assert.Empty(backEmpty.InitiatedByRoleNames);
     }
 
     [Theory]
@@ -79,7 +100,8 @@ public class ImportRtCommandRequestWireContractTests
         var request = new ImportRtCommandRequest("tenant-1", ImportStrategy.Upsert, "cache-key")
         {
             InitiatedBySubjectId = "user-sub-1",
-            InitiatedByPrincipalKind = RtPrincipalKind.Client
+            InitiatedByPrincipalKind = RtPrincipalKind.Client,
+            InitiatedByRoleNames = ["NoteOwner"]
         };
         var json = JsonSerializer.Serialize(request, Options);
 
