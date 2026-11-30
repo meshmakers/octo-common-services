@@ -48,4 +48,15 @@ public record ImportRtCommandRequest : CommandBaseRequest
     ///     type ignores. An older consumer ignores the field.
     /// </summary>
     public RtPrincipalKind InitiatedByPrincipalKind { get; init; } = RtPrincipalKind.Unknown;
+
+    /// <summary>
+    ///     AB#10108: the role names of the caller that started the import through the API, taken by the producer from the
+    ///     caller's token. The consumer passes them to the engine (<see cref="RtImportCallerContext.Roles" />), which applies
+    ///     the caller's data-permission write rules to the import (a type without a Write grant is refused, under an
+    ///     owned-only grant only the caller's own records with the caller as owner are written). Optional and additive on
+    ///     the wire: a message of an older producer carries none (null), and the engine then judges the import as a caller
+    ///     without roles (fail closed for every type with an enforced write policy). An empty list is a caller without
+    ///     roles. An older consumer ignores the field.
+    /// </summary>
+    public IReadOnlyList<string>? InitiatedByRoleNames { get; init; }
 }

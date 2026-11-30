@@ -7,6 +7,12 @@ entries are grouped by work item until a release assigns the version.
 
 ### Added
 
+- **AB#10108** (security) — `ImportRtCommandRequest.InitiatedByRoleNames`: the role names of the caller that started
+  an RT import through the API (from its token). The consumer passes them to the engine (`RtImportCallerContext.Roles`),
+  which applies the caller's data-permission write rules to the import. Optional and additive on the wire; a message
+  without roles (older producer) is judged by the engine as a caller without roles (fail closed for types with an
+  enforced write policy).
+
 - **AB#6054** (security) — agent tokens are accepted only by the MCP agent endpoint. `UseOctoTenantAuthorization()` now
   starts with `AgentTokenRefusalMiddleware`: a token whose `scope` contains `octo_agent` gets `403` with the error code
   `AgentTokenNotAccepted` (`{"statusCode":403,"statusDescription":"Forbidden","code":"AgentTokenNotAccepted","message":...}`)
