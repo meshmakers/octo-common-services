@@ -85,7 +85,7 @@ Both are `SeedOwned` like the other `Event` attributes (an event travels with an
 
 A merge to `main` publishes `System.Notification` to the private CK catalog automatically (default since 2026-11-10). The pipeline
 parameter `publishSystemCkModels` (boolean, **default true**; the gate was introduced as default false) feeds
-`publishOnMain` of `validate-and-publish-ck-versions.yml` (`tpl-v1.8.0` and later; pinned: `tpl-v1.11.0`). ValidateVersion, the schema compile and the cascade check
+`publishOnMain` of `validate-and-publish-ck-versions.yml` (`tpl-v1.8.0` and later; pinned: `tpl-v1.15.0`). ValidateVersion, the schema compile and the cascade check
 run on every build and refuse a breaking change declared as minor; an already-published version is a no-op. Default true because CK v2
 range retention and the completed re-pin removed the exact-pin breakage that motivated default false.
 
