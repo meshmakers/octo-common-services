@@ -117,14 +117,23 @@ internal class HostedInitializer : IHostedService
             // Inside the try: a timer that cannot be created must fail the pass visibly, not leave it Running forever.
             progress = StartProgressLog(startedAt);
             await RunPassAsync().ConfigureAwait(false);
-            _state.MarkCompleted();
+            if (!_state.MarkCompleted())
+            {
+                // The shutdown canceled the pass first: readiness stays false on the stopping host.
+                _logger.LogInformation("Tenant initialization pass completed in {DurationMs} ms during shutdown",
+                    (long)_timeProvider.GetElapsedTime(startedAt).TotalMilliseconds);
+                return;
+            }
+
             _logger.LogInformation("Tenant initialization pass completed in {DurationMs} ms; the service is ready",
                 (long)_timeProvider.GetElapsedTime(startedAt).TotalMilliseconds);
         }
         catch (Exception ex)
         {
-            _state.MarkFailed(ex);
-            if (_stopping.IsCancellationRequested)
+            // Read the shutdown state BEFORE publishing the failure: a consumer awaiting WhenCompleted may stop the
+            // host as soon as it faults, and that shutdown must not swallow the Critical line and exit code 1.
+            var stoppingAtFailure = _stopping.IsCancellationRequested;
+            if (!_state.MarkFailed(ex) || stoppingAtFailure)
             {
                 _logger.LogWarning(ex, "Tenant initialization pass ended with an error during shutdown");
                 return;

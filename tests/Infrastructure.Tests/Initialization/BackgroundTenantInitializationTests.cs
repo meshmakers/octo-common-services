@@ -244,8 +244,38 @@ public class BackgroundTenantInitializationTests
         Assert.True(state.WhenCompleted.IsCanceled);
         Assert.NotEqual(TenantInitializationPhase.Completed, state.Phase);
 
-        release.SetResult(); // the pass ends after the shutdown; nothing may blow up
-        await Task.Delay(50, TestContext.Current.CancellationToken);
+        // The pass ends after the shutdown: nothing may blow up, and readiness must not turn healthy on the stopping
+        // host (CodeRabbit on #151: MarkCompleted after MarkCanceled set the phase to Completed).
+        var initializer = app.Services.GetServices<IHostedService>().OfType<HostedInitializer>().Single();
+        release.SetResult();
+        await initializer.BackgroundPass!.WaitAsync(Wait, TestContext.Current.CancellationToken);
+
+        Assert.True(state.WhenCompleted.IsCanceled);
+        Assert.Equal(TenantInitializationPhase.Running, state.Phase);
+        var ready = await new TenantInitializationHealthCheck(state)
+            .CheckHealthAsync(new HealthCheckContext(), TestContext.Current.CancellationToken);
+        Assert.Equal(HealthStatus.Unhealthy, ready.Status);
+    }
+
+    [Fact]
+    public void TheStateKeepsTheFirstOutcome_ACanceledPassNeverBecomesCompletedOrFailed()
+    {
+        var canceled = new TenantInitializationState();
+        canceled.MarkCanceled();
+        Assert.False(canceled.MarkCompleted());
+        Assert.False(canceled.MarkFailed(new InvalidOperationException("late")));
+        Assert.Equal(TenantInitializationPhase.Running, canceled.Phase);
+        Assert.True(canceled.WhenCompleted.IsCanceled);
+
+        var completed = new TenantInitializationState();
+        Assert.True(completed.MarkCompleted());
+        Assert.False(completed.MarkFailed(new InvalidOperationException("late")));
+        Assert.Equal(TenantInitializationPhase.Completed, completed.Phase);
+
+        var failed = new TenantInitializationState();
+        Assert.True(failed.MarkFailed(new InvalidOperationException("system tenant")));
+        Assert.False(failed.MarkCompleted());
+        Assert.Equal(TenantInitializationPhase.Failed, failed.Phase);
     }
 
     [Fact]

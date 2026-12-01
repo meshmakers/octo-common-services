@@ -46,16 +46,31 @@ public sealed class TenantInitializationState
 
     internal void MarkStarted(DateTimeOffset startedAt) => StartedAt = startedAt;
 
-    internal void MarkCompleted()
+    /// <summary>
+    ///     The pass completed. <c>false</c> when the shutdown canceled it first: the phase then stays
+    ///     <see cref="TenantInitializationPhase.Running" />, so readiness never turns healthy on a stopping host.
+    /// </summary>
+    internal bool MarkCompleted()
     {
+        if (!_completed.TrySetResult())
+        {
+            return false;
+        }
+
         _phase = (int)TenantInitializationPhase.Completed;
-        _completed.TrySetResult();
+        return true;
     }
 
-    internal void MarkFailed(Exception exception)
+    /// <summary>The pass failed. <c>false</c> when the shutdown canceled it first (the phase stays as it is).</summary>
+    internal bool MarkFailed(Exception exception)
     {
+        if (!_completed.TrySetException(exception))
+        {
+            return false;
+        }
+
         _phase = (int)TenantInitializationPhase.Failed;
-        _completed.TrySetException(exception);
+        return true;
     }
 
     internal void MarkCanceled()

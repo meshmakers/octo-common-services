@@ -141,7 +141,7 @@ the first start (r3.5.90, System.Communication 4.20.0 -> 4.21.0: ~10 min for 34 
 | hosted services registered after the initializer | start after the pass | start at once - must await `TenantInitializationState.WhenCompleted` if they need tenants or the bus |
 | pass fails as a whole (system tenant, bus, an initializer that fails the start) | host start fails, container restarts | Critical log `Tenant initialization pass failed ...`, exit code 1, `StopApplication` - container restarts, readiness never 200 |
 | pass hangs | startup probe kills the pod after its budget | pod stays live and not ready; Warning `Tenant initialization pass still running after N s` every `ProgressLogInterval` (60 s) |
-| shutdown during the pass | - | `StopAsync` waits for the pass only up to the host deadline; `WhenCompleted` is canceled |
+| shutdown during the pass | - | `StopAsync` waits for the pass only up to the host deadline; `WhenCompleted` is canceled, and a pass that still ends afterwards leaves readiness false |
 
 - **Readiness is global, not per tenant.** A child tenant whose setup fails does not keep the pass running (AB#4690:
   logged, retried in the background, shown by the `TenantSetup` check, which is deliberately not tagged `ready`); the
