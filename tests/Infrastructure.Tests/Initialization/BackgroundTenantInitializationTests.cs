@@ -144,7 +144,7 @@ public class BackgroundTenantInitializationTests
     public async Task B_AChildTenantFailureInsideThePass_DoesNotKeepTheServiceUnready()
     {
         // The real tenant setup pass with one child tenant whose setup (CK model upgrade) throws: it is logged and
-        // handed to the retry (AB#4690), the other tenants are set up and the pass completes. Readiness follows the
+        // handed to the durable setup retry, the other tenants are set up and the pass completes. Readiness follows the
         // pass, so the other tenants are served.
         var systemContext = A.Fake<ISystemContext>();
         A.CallTo(() => systemContext.TenantId).Returns("octosystem");
