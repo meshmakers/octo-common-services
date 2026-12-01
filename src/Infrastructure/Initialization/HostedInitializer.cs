@@ -36,6 +36,7 @@ internal class HostedInitializer : IHostedService
     private FailedTenantRetryLoop? _retryLoop;
     private Task? _backgroundPass;
     private CancellationTokenRegistration _applicationStopping;
+    private IHostApplicationLifetime? _lifetime;
 
     public HostedInitializer(IServiceProvider serviceProvider)
     {
@@ -86,10 +87,10 @@ internal class HostedInitializer : IHostedService
         // StopAsync comes last. A pass that ends because of that shutdown (services it depends on stop first, waits end
         // on ApplicationStopping) is a shutdown, not a pass failure: no Critical line, no exit code 1, and readiness
         // never turns healthy on the stopping host.
-        var lifetime = _serviceProvider.GetService<IHostApplicationLifetime>();
-        if (lifetime is not null)
+        _lifetime = _serviceProvider.GetService<IHostApplicationLifetime>();
+        if (_lifetime is not null)
         {
-            _applicationStopping = lifetime.ApplicationStopping.Register(MarkStopping);
+            _applicationStopping = _lifetime.ApplicationStopping.Register(MarkStopping);
         }
 
         _backgroundPass = Task.Run(RunInBackgroundAsync, CancellationToken.None);
@@ -125,6 +126,14 @@ internal class HostedInitializer : IHostedService
         await StopRetryLoopAsync(cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    ///     The host stops. Read directly, not only through <see cref="MarkStopping" />: the token runs its callbacks
+    ///     last-registered-first, so a wait inside the pass that ends on ApplicationStopping can continue inline into
+    ///     the catch before <see cref="MarkStopping" /> ran.
+    /// </summary>
+    private bool IsStopping =>
+        _stopping.IsCancellationRequested || _lifetime?.ApplicationStopping.IsCancellationRequested == true;
+
     private void MarkStopping()
     {
         // Outcome first, then the signal (same order as StopAsync). A pass that already completed or failed keeps
@@ -142,6 +151,11 @@ internal class HostedInitializer : IHostedService
             // Inside the try: a timer that cannot be created must fail the pass visibly, not leave it Running forever.
             progress = StartProgressLog(startedAt);
             await RunPassAsync().ConfigureAwait(false);
+            if (IsStopping)
+            {
+                _state.MarkCanceled();
+            }
+
             if (!_state.MarkCompleted())
             {
                 // The shutdown canceled the pass first: readiness stays false on the stopping host.
@@ -157,7 +171,7 @@ internal class HostedInitializer : IHostedService
         {
             // Read the shutdown state BEFORE publishing the failure: a consumer awaiting WhenCompleted may stop the
             // host as soon as it faults, and that shutdown must not swallow the Critical line and exit code 1.
-            var stoppingAtFailure = _stopping.IsCancellationRequested;
+            var stoppingAtFailure = IsStopping;
             if (!_state.MarkFailed(ex) || stoppingAtFailure)
             {
                 _logger.LogWarning(ex, "Tenant initialization pass ended with an error during shutdown");

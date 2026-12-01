@@ -241,10 +241,15 @@ public class BackgroundTenantInitializationTests
             await entered.Task.WaitAsync(Wait, TestContext.Current.CancellationToken);
             var state = app.Services.GetRequiredService<TenantInitializationState>();
             var initializer = app.Services.GetServices<IHostedService>().OfType<HostedInitializer>().Single();
+            var lifetime = app.Services.GetRequiredService<IHostApplicationLifetime>();
 
+            // Like the console lifetime's signal handler: StopApplication on another thread, before the host stops the
+            // hosted services. (Whether the pass's canceled wait continues inline before the initializer's stopping
+            // callback is up to the scheduler; the initializer reads ApplicationStopping directly for that case.)
+            await Task.Run(lifetime.StopApplication, TestContext.Current.CancellationToken);
+            await initializer.BackgroundPass!.WaitAsync(Wait, TestContext.Current.CancellationToken);
             await app.StopAsync(TestContext.Current.CancellationToken).WaitAsync(Wait,
                 TestContext.Current.CancellationToken);
-            await initializer.BackgroundPass!.WaitAsync(Wait, TestContext.Current.CancellationToken);
 
             Assert.Equal(0, Environment.ExitCode);
             Assert.DoesNotContain(collector.GetSnapshot(), r => r.Level == LogLevel.Critical);
