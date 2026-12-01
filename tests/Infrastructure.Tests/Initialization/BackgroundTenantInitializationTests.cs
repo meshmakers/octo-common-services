@@ -204,6 +204,59 @@ public class BackgroundTenantInitializationTests
         }
     }
 
+    /// <summary>A pass that waits for the upgrade and gives up when the host stops, like the system tenant retry wait.</summary>
+    private sealed class PassEndedByShutdown(TaskCompletionSource entered, IHostApplicationLifetime lifetime)
+        : IAsyncInitializationService
+    {
+        public int Order => 10;
+
+        public async Task InitializeAsync()
+        {
+            entered.TrySetResult();
+            await Task.Delay(Timeout.Infinite, lifetime.ApplicationStopping).ConfigureAwait(false);
+        }
+    }
+
+    [Fact]
+    public async Task C2_AnOrdinaryShutdownDuringThePass_IsNoPassFailure_NoCriticalLine_NoExitCode()
+    {
+        // A SIGTERM (rolling update, node drain) fires ApplicationStopping before the host stops this initializer
+        // (reverse order). The pass then fails because of the shutdown; that must not be logged Critical or end the
+        // process with exit code 1.
+        var previousExitCode = Environment.ExitCode;
+        Environment.ExitCode = 0;
+        try
+        {
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var collector = new FakeLogCollector();
+            var builder = WebApplication.CreateBuilder();
+            builder.WebHost.UseTestServer();
+            builder.Services.AddLogging(l => l.AddProvider(new FakeLoggerProvider(collector)));
+            builder.Services.AddTransient<IAsyncInitializationService>(sp =>
+                new PassEndedByShutdown(entered, sp.GetRequiredService<IHostApplicationLifetime>()));
+            builder.Services.AddInitializationService<NoOpInitialization>();
+            new TestInfrastructureBuilder(builder.Services).RunTenantInitializationInBackground();
+            await using var app = builder.Build();
+            await app.StartAsync(TestContext.Current.CancellationToken);
+            await entered.Task.WaitAsync(Wait, TestContext.Current.CancellationToken);
+            var state = app.Services.GetRequiredService<TenantInitializationState>();
+            var initializer = app.Services.GetServices<IHostedService>().OfType<HostedInitializer>().Single();
+
+            await app.StopAsync(TestContext.Current.CancellationToken).WaitAsync(Wait,
+                TestContext.Current.CancellationToken);
+            await initializer.BackgroundPass!.WaitAsync(Wait, TestContext.Current.CancellationToken);
+
+            Assert.Equal(0, Environment.ExitCode);
+            Assert.DoesNotContain(collector.GetSnapshot(), r => r.Level == LogLevel.Critical);
+            Assert.Equal(TenantInitializationPhase.Running, state.Phase);
+            Assert.True(state.WhenCompleted.IsCanceled);
+        }
+        finally
+        {
+            Environment.ExitCode = previousExitCode;
+        }
+    }
+
     [Fact]
     public async Task D_AHangingUpgrade_KeepsReadinessFalse_AndLogsProgressAtTheInterval()
     {

@@ -35,6 +35,7 @@ internal class HostedInitializer : IHostedService
     private readonly CancellationTokenSource _stopping = new();
     private FailedTenantRetryLoop? _retryLoop;
     private Task? _backgroundPass;
+    private CancellationTokenRegistration _applicationStopping;
 
     public HostedInitializer(IServiceProvider serviceProvider)
     {
@@ -81,20 +82,36 @@ internal class HostedInitializer : IHostedService
 
         _logger.LogInformation(
             "Tenant initialization runs in the background; the service is live now and becomes ready when it completed");
+        // The host fires ApplicationStopping before it stops the hosted services in reverse order, so this initializer's
+        // StopAsync comes last. A pass that ends because of that shutdown (services it depends on stop first, waits end
+        // on ApplicationStopping) is a shutdown, not a pass failure: no Critical line, no exit code 1, and readiness
+        // never turns healthy on the stopping host.
+        var lifetime = _serviceProvider.GetService<IHostApplicationLifetime>();
+        if (lifetime is not null)
+        {
+            _applicationStopping = lifetime.ApplicationStopping.Register(MarkStopping);
+        }
+
         _backgroundPass = Task.Run(RunInBackgroundAsync, CancellationToken.None);
     }
 
     public async Task StopAsync(CancellationToken cancellationToken)
     {
+        await _applicationStopping.DisposeAsync().ConfigureAwait(false);
+        var pass = _backgroundPass;
+        if (pass is not null)
+        {
+            // Cancel the outcome before the stop signal: a pass that ends in between stays Running (first outcome wins).
+            _state.MarkCanceled();
+        }
+
         await _stopping.CancelAsync().ConfigureAwait(false);
 
-        var pass = _backgroundPass;
         if (pass is { IsCompleted: false })
         {
             // Shutdown during the pass: wait for it only up to the host's shutdown deadline. The initialization
             // services take no token, so a tenant upgrade in flight is not interrupted here; it ends with the process.
             _logger.LogWarning("The service stops while the tenant initialization pass is still running");
-            _state.MarkCanceled();
             try
             {
                 await pass.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -106,6 +123,14 @@ internal class HostedInitializer : IHostedService
         }
 
         await StopRetryLoopAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private void MarkStopping()
+    {
+        // Outcome first, then the signal (same order as StopAsync). A pass that already completed or failed keeps
+        // its outcome.
+        _state.MarkCanceled();
+        _stopping.Cancel();
     }
 
     private async Task RunInBackgroundAsync()

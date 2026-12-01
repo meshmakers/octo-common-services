@@ -503,6 +503,64 @@ public class DefaultConfigurationCreatorServiceStandardizedTests
     }
 
     /// <summary>
+    ///     Every deferred tenant start writes one line with tenant id, step, outcome and duration (the Dash0 query of the
+    ///     startup initialization reads it), for a tenant that starts and for one that fails.
+    /// </summary>
+    [Fact]
+    public async Task EveryDeferredTenantStart_LogsOneLineWithTenantIdOutcomeAndDuration()
+    {
+        var logger = new Microsoft.Extensions.Logging.Testing.FakeLogger<DefaultConfigurationCreatorServiceStandardized>();
+        var sut = new StartTestCreator(_systemContext, _commandClient, logger, failingTenantId: "broken");
+        sut.DeferStart("tenant-a", "broken");
+
+        await sut.StartDeferredTenantsAsync();
+
+        var lines = logger.Collector.GetSnapshot()
+            .Where(r => r.Message.StartsWith("Tenant initialization step start for tenant", StringComparison.Ordinal))
+            .ToList();
+        Assert.Equal(2, lines.Count);
+        AssertLine("tenant-a", "succeeded", LogLevel.Information);
+        AssertLine("broken", "failed", LogLevel.Error);
+
+        void AssertLine(string tenantId, string outcome, LogLevel level)
+        {
+            var line = Assert.Single(lines, r => r.Message.Contains($"'{tenantId}'", StringComparison.Ordinal));
+            Assert.Equal(level, line.Level);
+            Assert.Matches($"^Tenant initialization step start for tenant '{tenantId}' {outcome} in \\d+ ms$", line.Message);
+            var state = line.StructuredState!.ToDictionary(kv => kv.Key, kv => kv.Value);
+            Assert.Equal(tenantId, state["TenantId"]);
+            Assert.Equal("start", state["Step"]);
+            Assert.Equal(outcome, state["Outcome"]);
+            Assert.True(long.TryParse(state["DurationMs"], out _));
+        }
+    }
+
+    /// <summary>A creator whose tenant start fails for one tenant; the deferred list is filled directly.</summary>
+    private sealed class StartTestCreator(
+        ISystemContext systemContext,
+        ICommandClient<CreateIdentityDataCommandRequest> commandClient,
+        ILogger<DefaultConfigurationCreatorServiceStandardized> logger,
+        string failingTenantId)
+        : DefaultConfigurationCreatorServiceStandardized(logger, systemContext, commandClient,
+            identityDataVersionKey: "test-id-data-version", expectedIdentityDataVersion: 1,
+            setupRetryTracker: new TenantSetupRetryTracker())
+    {
+        public void DeferStart(params string[] tenantIds)
+        {
+            // The deferred list is filled by the tenant setup (CK migrations, then "defer while the bus is down");
+            // the test fills it directly.
+            var field = typeof(DefaultConfigurationCreatorServiceStandardized).GetField("_deferredStartTenantIds",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
+            ((List<string>)field.GetValue(this)!).AddRange(tenantIds);
+        }
+
+        protected override Task StartTenantAsync(string tenantId) =>
+            tenantId == failingTenantId
+                ? Task.FromException(new InvalidOperationException("start failed"))
+                : Task.CompletedTask;
+    }
+
+    /// <summary>
     ///     Minimal subclass that exposes the protected apply method publicly and records
     ///     failure-hook invocations for test assertions. Prefix is supplied per-instance.
     /// </summary>

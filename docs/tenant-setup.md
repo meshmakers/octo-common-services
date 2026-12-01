@@ -151,11 +151,9 @@ the first start (System.Communication 4.20.0 -> 4.21.0: ~10 min for 34 tenants o
   that touches tenants, the CK cache or the bus must await `TenantInitializationState.WhenCompleted` (it completes when
   the pass completed, faults when it failed, is canceled at shutdown). The same holds for
   `IHostApplicationLifetime.ApplicationStarted` callbacks: in background mode they fire while the pass runs (only the
-  system tenant is not guaranteed to be set up yet), so a callback that needs tenants awaits the pass as well.
-  Checked on 2026-12-01:
-  communication-controller opts in (its `PipelineMethodHeartbeatService` awaits the pass); ai, bot, asset-repo and
-  identity have hosted services that start tenant work at once or after 30-120 s and stay on the default until they are
-  gated (follow-up Bugs); mcp, platform and report register no hosted service after the initializer.
+  system tenant is not guaranteed to be set up yet), so a callback that needs tenants awaits the pass as well. A host
+  whose hosted services start tenant work at once or after a fixed delay stays on the default until each of them waits
+  for the pass; a host that registers no hosted service after the initializer can opt in as it is.
 - **Known limit with the `Recreate` strategy** of the helm charts: the Deployment counts as progressing only once the
   new pod is ready, so a pass longer than `progressDeadlineSeconds` (600 s) still marks the helm release failed. The pod
   is no longer killed, finishes the pass and becomes ready; the service is unavailable for the duration of the pass, as
