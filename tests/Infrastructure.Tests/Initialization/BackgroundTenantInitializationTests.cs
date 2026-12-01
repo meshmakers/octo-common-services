@@ -1,7 +1,11 @@
 using System.Net;
 using FakeItEasy;
 using Meshmakers.Octo.Services.Infrastructure.Configuration.DependencyInjection;
+using Meshmakers.Octo.Runtime.Contracts.MongoDb;
+using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
+using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Services.Infrastructure.Initialization;
+using Meshmakers.Octo.Services.Infrastructure.Services;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Hosting;
@@ -11,6 +15,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Logging.Testing;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
@@ -138,16 +143,30 @@ public class BackgroundTenantInitializationTests
     [Fact]
     public async Task B_AChildTenantFailureInsideThePass_DoesNotKeepTheServiceUnready()
     {
-        // DefaultConfigurationInitializationService catches a child tenant's failure and hands it to the retry
-        // (AB#4690); the pass itself returns normally. Readiness follows the pass, so the other tenants are served.
-        var failingChildTenant = A.Fake<IAsyncInitializationService>();
-        A.CallTo(() => failingChildTenant.Order).Returns(10);
-        A.CallTo(() => failingChildTenant.InitializeAsync()).Returns(Task.CompletedTask);
+        // The real tenant setup pass with one child tenant whose setup (CK model upgrade) throws: it is logged and
+        // handed to the retry (AB#4690), the other tenants are set up and the pass completes. Readiness follows the
+        // pass, so the other tenants are served.
+        var systemContext = A.Fake<ISystemContext>();
+        A.CallTo(() => systemContext.TenantId).Returns("octosystem");
+        A.CallTo(() => systemContext.IsSystemTenantExistingAsync()).Returns(true);
+        A.CallTo(() => systemContext.GetAdminSessionAsync()).Returns(A.Fake<IOctoAdminSession>());
+        var tenants = A.Fake<IResultSet<OctoTenant>>();
+        A.CallTo(() => tenants.Items).Returns(new List<OctoTenant>
+            { new("tenant-a", "tenant-a"), new("broken", "broken"), new("tenant-b", "tenant-b") });
+        A.CallTo(() => systemContext.GetAllTenantsAsync(A<IOctoAdminSession>._, A<int?>._, A<int?>._))
+            .Returns(tenants);
+        var creator = A.Fake<IDefaultConfigurationCreatorService>();
+        A.CallTo(() => creator.SetupAsync("broken")).ThrowsAsync(new InvalidOperationException("upgrade failed"));
+        var pass = new DefaultConfigurationInitializationService(
+            NullLogger<DefaultConfigurationInitializationService>.Instance, systemContext, creator);
 
-        await using var app = await StartWebHostAsync(failingChildTenant, background: true);
-        await app.Services.GetRequiredService<TenantInitializationState>().WhenCompleted
-            .WaitAsync(Wait, TestContext.Current.CancellationToken);
+        await using var app = await StartWebHostAsync(pass, background: true);
+        var state = app.Services.GetRequiredService<TenantInitializationState>();
+        await state.WhenCompleted.WaitAsync(Wait, TestContext.Current.CancellationToken);
 
+        Assert.Equal(TenantInitializationPhase.Completed, state.Phase);
+        A.CallTo(() => creator.SetupAsync("broken")).MustHaveHappenedOnceExactly();
+        A.CallTo(() => creator.SetupAsync("tenant-b")).MustHaveHappenedOnceExactly();
         Assert.Equal(HttpStatusCode.OK, (await GetAsync(app, "/healthz/ready")).StatusCode);
         await app.StopAsync(TestContext.Current.CancellationToken);
     }

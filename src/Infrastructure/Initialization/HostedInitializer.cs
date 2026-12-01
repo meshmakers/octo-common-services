@@ -111,9 +111,11 @@ internal class HostedInitializer : IHostedService
     private async Task RunInBackgroundAsync()
     {
         var startedAt = _timeProvider.GetTimestamp();
-        using var progress = StartProgressLog(startedAt);
+        ITimer? progress = null;
         try
         {
+            // Inside the try: a timer that cannot be created must fail the pass visibly, not leave it Running forever.
+            progress = StartProgressLog(startedAt);
             await RunPassAsync().ConfigureAwait(false);
             _state.MarkCompleted();
             _logger.LogInformation("Tenant initialization pass completed in {DurationMs} ms; the service is ready",
@@ -133,9 +135,15 @@ internal class HostedInitializer : IHostedService
             _logger.LogCritical(ex,
                 "Tenant initialization pass failed after {DurationMs} ms; stopping the service with exit code 1",
                 (long)_timeProvider.GetElapsedTime(startedAt).TotalMilliseconds);
+            // StopApplication first and without waiting for the retry loop: a running retry tick (serial tenant
+            // setups without a token) could hold the restart for minutes, or forever when a retry hangs. The host
+            // calls StopAsync, which stops the loop within the host's shutdown deadline.
             Environment.ExitCode = 1;
-            await StopRetryLoopAsync(CancellationToken.None).ConfigureAwait(false);
             _serviceProvider.GetService<IHostApplicationLifetime>()?.StopApplication();
+        }
+        finally
+        {
+            progress?.Dispose();
         }
     }
 

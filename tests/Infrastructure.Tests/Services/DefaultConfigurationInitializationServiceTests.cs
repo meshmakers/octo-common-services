@@ -324,6 +324,41 @@ public class DefaultConfigurationInitializationServiceTests
         return exception;
     }
 
+    /// <summary>
+    ///     AB#10297 (AC Monitoring): one line per tenant with its duration, success and failure, in the fixed template
+    ///     the Dash0 query searches for ("Tenant initialization step"), with the structured attributes the query shows.
+    /// </summary>
+    [Fact]
+    public async Task EveryTenantSetup_LogsOneLineWithTenantIdOutcomeAndDuration()
+    {
+        StubChildTenants("tenant-a", "broken");
+        A.CallTo(() => _creator.SetupAsync("broken")).ThrowsAsync(new InvalidOperationException("boom"));
+        var logger = new Microsoft.Extensions.Logging.Testing.FakeLogger<DefaultConfigurationInitializationService>();
+
+        var sut = new DefaultConfigurationInitializationService(logger, _systemContext, _creator);
+        await sut.InitializeAsync();
+
+        var lines = logger.Collector.GetSnapshot()
+            .Where(r => r.Message.StartsWith("Tenant initialization step setup for tenant", StringComparison.Ordinal))
+            .ToList();
+        Assert.Equal(3, lines.Count);
+        AssertLine("octosystem", "succeeded", Microsoft.Extensions.Logging.LogLevel.Information);
+        AssertLine("tenant-a", "succeeded", Microsoft.Extensions.Logging.LogLevel.Information);
+        AssertLine("broken", "failed", Microsoft.Extensions.Logging.LogLevel.Error);
+
+        void AssertLine(string tenantId, string outcome, Microsoft.Extensions.Logging.LogLevel level)
+        {
+            var line = Assert.Single(lines, r => r.Message.Contains($"'{tenantId}'", StringComparison.Ordinal));
+            Assert.Equal(level, line.Level);
+            Assert.Matches($"^Tenant initialization step setup for tenant '{tenantId}' {outcome} in \\d+ ms$", line.Message);
+            var state = line.StructuredState!.ToDictionary(kv => kv.Key, kv => kv.Value);
+            Assert.Equal(tenantId, state["TenantId"]);
+            Assert.Equal("setup", state["Step"]);
+            Assert.Equal(outcome, state["Outcome"]);
+            Assert.True(long.TryParse(state["DurationMs"], out _));
+        }
+    }
+
     private void StubChildTenants(params string[] tenantIds)
     {
         var resultSet = A.Fake<IResultSet<OctoTenant>>();

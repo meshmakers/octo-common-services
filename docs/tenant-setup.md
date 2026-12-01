@@ -149,7 +149,10 @@ the first start (r3.5.90, System.Communication 4.20.0 -> 4.21.0: ~10 min for 34 
 - **Opt in only when every hosted service registered after the initializer was checked.** The first
   `AddInitializationService` call fixes the initializer's position among the hosted services. A hosted service behind it
   that touches tenants, the CK cache or the bus must await `TenantInitializationState.WhenCompleted` (it completes when
-  the pass completed, faults when it failed, is canceled at shutdown). Checked on 2026-12-01 (AB#10297 inventory):
+  the pass completed, faults when it failed, is canceled at shutdown). The same holds for
+  `IHostApplicationLifetime.ApplicationStarted` callbacks: in background mode they fire while the pass runs (only the
+  system tenant is not guaranteed to be set up yet), so a callback that needs tenants awaits the pass as well.
+  Checked on 2026-12-01 (AB#10297 inventory):
   communication-controller opts in (its `PipelineMethodHeartbeatService` awaits the pass); ai, bot, asset-repo and
   identity have hosted services that start tenant work at once or after 30-120 s and stay on the default until they are
   gated (follow-up Bugs); mcp, platform and report register no hosted service after the initializer.
