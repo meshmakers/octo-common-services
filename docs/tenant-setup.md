@@ -1,5 +1,5 @@
 ---
-description: Tenant setup, retry and delete: failure handling, settle semantics, capability keys, DistClientDto, MongoDB user healing.
+description: Tenant setup, startup initialization and readiness, retry and delete: failure handling, settle semantics, capability keys, DistClientDto, MongoDB user healing.
 applies_to: src/Infrastructure/Services/**, src/Infrastructure/Consumers/**, src/Infrastructure/Initialization/**, src/Contracts/DistributionEventHub/Commands/**
 ---
 
@@ -105,7 +105,8 @@ pass the DI instance explicitly, Identity/Asset-Repo and the rest inherit it). `
   in-process retry would have to hold the initialization pass open (and keep the pod not Ready) or continue with
   the remaining initialization services without the system tenant — both riskier than a restart and neither
   adds anything over the container restart. Child tenants are different: their failure never stops the host, they
-  are retried in-process (above).
+  are retried in-process (above). With the background pass (AB#10297, next section) the failure stops the running host
+  with exit code 1 instead of failing its start; the outcome - a container restart - is the same.
 - Tests: `tests/Infrastructure.Tests/Services/TenantSetupRetryTests.cs` (backoff, store down, startup loop with a
   failing tenant that is enabled after MongoDB returns without restart, health, metrics, registry). Tests use one
   isolated `new TenantSetupRetryTracker()` per test (shared across the creator instances of that test when it
@@ -120,6 +121,52 @@ creator treats that as a transient not-ready condition: it sets lifecycle phase 
 and throws, so the tenant stays `Creating` and every retry path keeps driving it. The enum value is
 additive — an older producer never sends it, an older consumer falls into its unexpected-result branch,
 which does not mark the tenant provisioned either.
+
+## Startup initialization and readiness (AB#10297)
+
+`HostedInitializer` runs the **startup initialization pass**: every `IAsyncInitializationService` in `Order`
+(10 tenant setup with CK model import and CK model data migrations, 20 distribution event hub start, 30 deferred
+tenant start incl. service-managed blueprint roll-forward, then the services' own initializers such as the CK method
+hosts). By default the host awaits the pass before the next hosted service starts, and Kestrel binds only after every
+hosted service started - so the port stays closed for the whole pass. With a CK model bump every tenant is upgraded on
+the first start (r3.5.90, System.Communication 4.20.0 -> 4.21.0: ~10 min for 34 tenants on test-2); the startup probe
+(`/healthz/live`, 10 min budget) killed the pod mid-upgrade and the release failed with `Progress deadline exceeded`.
+
+**Opt-in: `AddOctoServiceInfrastructure(...).RunTenantInitializationInBackground()`** (`TenantInitializationOptions.RunInBackground`):
+
+| | default (off) | background (opt-in) |
+|---|---|---|
+| Kestrel bind, `/healthz/live` | after the pass | at once |
+| `/healthz/ready` (check `TenantInitialization`, tag `ready`) | 200 once the host started | 503 while the pass runs, 200 after it completed |
+| hosted services registered after the initializer | start after the pass | start at once - must await `TenantInitializationState.WhenCompleted` if they need tenants or the bus |
+| pass fails as a whole (system tenant, bus, an initializer that fails the start) | host start fails, container restarts | Critical log `Tenant initialization pass failed ...`, exit code 1, `StopApplication` - container restarts, readiness never 200 |
+| pass hangs | startup probe kills the pod after its budget | pod stays live and not ready; Warning `Tenant initialization pass still running after N s` every `ProgressLogInterval` (60 s) |
+| shutdown during the pass | - | `StopAsync` waits for the pass only up to the host deadline; `WhenCompleted` is canceled |
+
+- **Readiness is global, not per tenant.** A child tenant whose setup fails does not keep the pass running (AB#4690:
+  logged, retried in the background, shown by the `TenantSetup` check, which is deliberately not tagged `ready`); the
+  pass completes and the service serves the other tenants.
+- **Opt in only when every hosted service registered after the initializer was checked.** The first
+  `AddInitializationService` call fixes the initializer's position among the hosted services. A hosted service behind it
+  that touches tenants, the CK cache or the bus must await `TenantInitializationState.WhenCompleted` (it completes when
+  the pass completed, faults when it failed, is canceled at shutdown). Checked on 2026-12-01 (AB#10297 inventory):
+  communication-controller opts in (its `PipelineMethodHeartbeatService` awaits the pass); ai, bot, asset-repo and
+  identity have hosted services that start tenant work at once or after 30-120 s and stay on the default until they are
+  gated (follow-up Bugs); mcp, platform and report register no hosted service after the initializer.
+- **Known limit with the `Recreate` strategy** of the helm charts: the Deployment counts as progressing only once the
+  new pod is ready, so a pass longer than `progressDeadlineSeconds` (600 s) still marks the helm release failed. The pod
+  is no longer killed, finishes the pass and becomes ready; the service is unavailable for the duration of the pass, as
+  before, but without a kill and restart loop.
+- **Monitoring.** One line per tenant and step, success and failure:
+  `Tenant initialization step {Step} for tenant '{TenantId}' {Outcome} in {DurationMs} ms` - `Step` is `setup`
+  (`DefaultConfigurationInitializationService`, system tenant and child tenants) or `start`
+  (`StartDeferredTenantsAsync`), `Outcome` `succeeded` | `failed`. The end of the pass:
+  `Tenant initialization pass completed in {DurationMs} ms; the service is ready` (background mode only).
+- Code: `src/Infrastructure/Initialization/` (`HostedInitializer`, `TenantInitializationState`,
+  `TenantInitializationHealthCheck`, `TenantInitializationOptions`, `TenantInitializationLog`). Tests:
+  `tests/Infrastructure.Tests/Initialization/BackgroundTenantInitializationTests.cs` (TestServer: live/ready during the
+  pass, child failure, pass failure with exit code 1, hang with progress log, shutdown during the pass, a gated hosted
+  service, registration once).
 
 ## `DistClientDto` — secrets and roles over the bus
 

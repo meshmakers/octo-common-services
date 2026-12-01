@@ -67,7 +67,20 @@ public class DefaultConfigurationInitializationService : IAsyncInitializationSer
         // Call for system tenant. Deliberately NOT guarded like the child-tenant loop below: without the
         // system tenant nothing works at all, so its failure must keep failing the host start.
         _logger.LogInformation("Initialize default configuration for system tenant '{TenantId}'", _systemContext.TenantId);
-        await SetupSystemTenantAsync().ConfigureAwait(false);
+        var systemStartedAt = Stopwatch.GetTimestamp();
+        try
+        {
+            await SetupSystemTenantAsync().ConfigureAwait(false);
+        }
+        catch
+        {
+            TenantInitializationLog.Failed(_logger, TenantInitializationLog.SetupStep, _systemContext.TenantId,
+                Stopwatch.GetElapsedTime(systemStartedAt));
+            throw;
+        }
+
+        TenantInitializationLog.Succeeded(_logger, TenantInitializationLog.SetupStep, _systemContext.TenantId,
+            Stopwatch.GetElapsedTime(systemStartedAt));
         _logger.LogInformation("Initialize default configuration for system tenant '{TenantId}' done", _systemContext.TenantId);
 
         // Call for all child tenants
@@ -113,14 +126,19 @@ public class DefaultConfigurationInitializationService : IAsyncInitializationSer
                 {
                     _logger.LogInformation("Initialize default configuration for tenant '{TenantId}'",
                         tenant.TenantId);
+                    var tenantStartedAt = Stopwatch.GetTimestamp();
                     try
                     {
                         await _defaultConfigurationCreatorService.SetupAsync(tenant.TenantId).ConfigureAwait(false);
                         _logger.LogInformation("Initialize default configuration for tenant '{TenantId}' done",
                             tenant.TenantId);
+                        TenantInitializationLog.Succeeded(_logger, TenantInitializationLog.SetupStep, tenant.TenantId,
+                            Stopwatch.GetElapsedTime(tenantStartedAt));
                     }
                     catch (Exception ex)
                     {
+                        TenantInitializationLog.Failed(_logger, TenantInitializationLog.SetupStep, tenant.TenantId,
+                            Stopwatch.GetElapsedTime(tenantStartedAt));
                         failedTenants.Add(tenant.TenantId);
                         _logger.LogError(ex,
                             "Initialize default configuration for tenant '{TenantId}' failed. Continuing with " +

@@ -1,0 +1,280 @@
+using System.Net;
+using FakeItEasy;
+using Meshmakers.Octo.Services.Infrastructure.Configuration.DependencyInjection;
+using Meshmakers.Octo.Services.Infrastructure.Initialization;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Diagnostics.HealthChecks;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Testing;
+using Microsoft.Extensions.Options;
+using Microsoft.Extensions.Time.Testing;
+using Xunit;
+
+namespace Infrastructure.Tests.Initialization;
+
+/// <summary>
+///     AB#10297 — invariant: with <see cref="TenantInitializationOptions.RunInBackground" /> the host serves
+///     <c>/healthz/live</c> while the startup initialization pass (per-tenant CK model upgrades) runs, and
+///     <c>/healthz/ready</c> stays 503 until the pass ended. One test per abuse case of the Bug (A–F).
+/// </summary>
+public class BackgroundTenantInitializationTests
+{
+    private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
+
+    /// <summary>An initialization pass that blocks until released, like a tenant CK model upgrade.</summary>
+    private sealed class BlockingPass(TaskCompletionSource entered, Task release, Exception? failWith = null)
+        : IAsyncInitializationService
+    {
+        public int Order => 10;
+
+        public async Task InitializeAsync()
+        {
+            entered.TrySetResult();
+            await release.ConfigureAwait(false);
+            if (failWith is not null)
+            {
+                throw failWith;
+            }
+        }
+    }
+
+    /// <summary>A hosted service registered after the initializer that needs initialized tenants (abuse case F).</summary>
+    private sealed class GatedTenantWorker(TenantInitializationState state) : BackgroundService
+    {
+        public TaskCompletionSource WorkStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+        {
+            await state.WhenCompleted.WaitAsync(stoppingToken).ConfigureAwait(false);
+            WorkStarted.TrySetResult();
+        }
+    }
+
+    private static async Task<WebApplication> StartWebHostAsync(IAsyncInitializationService pass, bool background,
+        Action<IServiceCollection>? configure = null)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Services.AddTransient(_ => pass);
+        builder.Services.AddInitializationService<NoOpInitialization>();
+        if (background)
+        {
+            new TestInfrastructureBuilder(builder.Services).RunTenantInitializationInBackground();
+        }
+
+        configure?.Invoke(builder.Services);
+
+        var app = builder.Build();
+        // Same endpoints as MapObservability (octo-common-services Observability).
+        app.MapHealthChecks("/healthz/ready",
+            new HealthCheckOptions { Predicate = healthCheck => healthCheck.Tags.Contains("ready") });
+        app.MapHealthChecks("/healthz/live", new HealthCheckOptions { Predicate = _ => false });
+        await app.StartAsync(TestContext.Current.CancellationToken);
+        return app;
+    }
+
+    private sealed class NoOpInitialization : IAsyncInitializationService
+    {
+        public int Order => 0;
+        public Task InitializeAsync() => Task.CompletedTask;
+    }
+
+    private sealed class TestInfrastructureBuilder(IServiceCollection services) : IOctoInfrastructureBuilder
+    {
+        public IServiceCollection Services { get; } = services;
+        public IOctoInfrastructureBuilder AddMigrations(System.Reflection.Assembly assembly) => this;
+    }
+
+    private static Task<HttpResponseMessage> GetAsync(WebApplication app, string path) =>
+        app.GetTestClient().GetAsync(path, TestContext.Current.CancellationToken);
+
+    [Fact]
+    public async Task A_TrafficDuringUpgrade_LiveAnswersAtOnce_ReadyStays503UntilThePassEnded()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        // The host start (and with it the server) completes although the pass is still blocked.
+        await using var app = await StartWebHostAsync(new BlockingPass(entered, release.Task), background: true)
+            .WaitAsync(Wait, TestContext.Current.CancellationToken);
+        await entered.Task.WaitAsync(Wait, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync(app, "/healthz/live")).StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await GetAsync(app, "/healthz/ready")).StatusCode);
+
+        release.SetResult();
+        var state = app.Services.GetRequiredService<TenantInitializationState>();
+        await state.WhenCompleted.WaitAsync(Wait, TestContext.Current.CancellationToken);
+
+        Assert.Equal(TenantInitializationPhase.Completed, state.Phase);
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync(app, "/healthz/ready")).StatusCode);
+        await app.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task WithoutOptIn_TheHostStartAwaitsThePass_AsBeforeAB10297()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var start = StartWebHostAsync(new BlockingPass(entered, release.Task), background: false);
+        await entered.Task.WaitAsync(Wait, TestContext.Current.CancellationToken);
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.False(start.IsCompleted, "without the opt-in the host start must wait for the pass");
+
+        release.SetResult();
+        await using var app = await start.WaitAsync(Wait, TestContext.Current.CancellationToken);
+        Assert.Equal(TenantInitializationPhase.Completed, app.Services.GetRequiredService<TenantInitializationState>().Phase);
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync(app, "/healthz/ready")).StatusCode);
+        await app.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task B_AChildTenantFailureInsideThePass_DoesNotKeepTheServiceUnready()
+    {
+        // DefaultConfigurationInitializationService catches a child tenant's failure and hands it to the retry
+        // (AB#4690); the pass itself returns normally. Readiness follows the pass, so the other tenants are served.
+        var failingChildTenant = A.Fake<IAsyncInitializationService>();
+        A.CallTo(() => failingChildTenant.Order).Returns(10);
+        A.CallTo(() => failingChildTenant.InitializeAsync()).Returns(Task.CompletedTask);
+
+        await using var app = await StartWebHostAsync(failingChildTenant, background: true);
+        await app.Services.GetRequiredService<TenantInitializationState>().WhenCompleted
+            .WaitAsync(Wait, TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync(app, "/healthz/ready")).StatusCode);
+        await app.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task C_APassLevelFailure_IsLoggedCritical_KeepsReadinessFalse_AndStopsTheHostWithExitCode1()
+    {
+        var previousExitCode = Environment.ExitCode;
+        try
+        {
+            var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var collector = new FakeLogCollector();
+            await using var app = await StartWebHostAsync(
+                new BlockingPass(entered, Task.CompletedTask, new InvalidOperationException("octosystem unreachable")),
+                background: true,
+                services => services.AddLogging(l => l.AddProvider(new FakeLoggerProvider(collector))));
+            var lifetime = app.Services.GetRequiredService<IHostApplicationLifetime>();
+            var state = app.Services.GetRequiredService<TenantInitializationState>();
+
+            await Assert.ThrowsAsync<AggregateException>(() => state.WhenCompleted.WaitAsync(Wait,
+                TestContext.Current.CancellationToken));
+            await WaitUntilAsync(() => lifetime.ApplicationStopping.IsCancellationRequested);
+
+            Assert.Equal(TenantInitializationPhase.Failed, state.Phase);
+            Assert.Equal(1, Environment.ExitCode);
+            Assert.Contains(collector.GetSnapshot(), r => r.Level == LogLevel.Critical &&
+                                                          r.Message.Contains("Tenant initialization pass failed"));
+            var health = await app.Services.GetRequiredService<HealthCheckService>().CheckHealthAsync(
+                c => c.Tags.Contains("ready"), TestContext.Current.CancellationToken);
+            Assert.Equal(HealthStatus.Unhealthy, health.Status);
+        }
+        finally
+        {
+            Environment.ExitCode = previousExitCode;
+        }
+    }
+
+    [Fact]
+    public async Task D_AHangingUpgrade_KeepsReadinessFalse_AndLogsProgressAtTheInterval()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 1, 12, 36, 45, TimeSpan.Zero));
+        var collector = new FakeLogCollector();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var never = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var app = await StartWebHostAsync(new BlockingPass(entered, never.Task), background: true,
+            services =>
+            {
+                services.AddSingleton<TimeProvider>(time);
+                services.AddLogging(l => l.AddProvider(new FakeLoggerProvider(collector)));
+            });
+        await entered.Task.WaitAsync(Wait, TestContext.Current.CancellationToken);
+
+        time.Advance(TimeSpan.FromSeconds(61));
+        await WaitUntilAsync(() => collector.GetSnapshot().Any(r => r.Message.Contains("still running after")));
+
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync(app, "/healthz/live")).StatusCode);
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await GetAsync(app, "/healthz/ready")).StatusCode);
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        await app.StopAsync(deadline.Token).WaitAsync(Wait, TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task E_ShutdownDuringTheUpgrade_ReturnsAtTheHostDeadline_AndCancelsWhenCompleted()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var app = await StartWebHostAsync(new BlockingPass(entered, release.Task), background: true);
+        await entered.Task.WaitAsync(Wait, TestContext.Current.CancellationToken);
+        var state = app.Services.GetRequiredService<TenantInitializationState>();
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        await app.StopAsync(deadline.Token).WaitAsync(Wait, TestContext.Current.CancellationToken);
+
+        Assert.True(state.WhenCompleted.IsCanceled);
+        Assert.NotEqual(TenantInitializationPhase.Completed, state.Phase);
+
+        release.SetResult(); // the pass ends after the shutdown; nothing may blow up
+        await Task.Delay(50, TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task F_AHostedServiceThatAwaitsWhenCompleted_StartsItsWorkOnlyAfterThePass()
+    {
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var app = await StartWebHostAsync(new BlockingPass(entered, release.Task), background: true,
+            services =>
+            {
+                services.AddSingleton<GatedTenantWorker>();
+                services.AddHostedService(sp => sp.GetRequiredService<GatedTenantWorker>());
+            });
+        await entered.Task.WaitAsync(Wait, TestContext.Current.CancellationToken);
+        var worker = app.Services.GetRequiredService<GatedTenantWorker>();
+
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.False(worker.WorkStarted.Task.IsCompleted, "the worker must wait for the pass");
+
+        release.SetResult();
+        await worker.WorkStarted.Task.WaitAsync(Wait, TestContext.Current.CancellationToken);
+        await app.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public void TheReadinessCheck_IsRegisteredOnce_WithTheReadyTag_HoweverOftenAnInitializerIsAdded()
+    {
+        var services = new ServiceCollection();
+        services.AddInitializationService<NoOpInitialization>();
+        services.AddInitializationService<NoOpInitialization>();
+        new TestInfrastructureBuilder(services).RunTenantInitializationInBackground();
+
+        using var sp = services.BuildServiceProvider();
+        var registrations = sp.GetRequiredService<IOptions<HealthCheckServiceOptions>>().Value.Registrations
+            .Where(r => r.Name == TenantInitializationHealthCheck.Name).ToList();
+
+        var registration = Assert.Single(registrations);
+        Assert.Contains("ready", registration.Tags);
+        Assert.True(sp.GetRequiredService<IOptions<TenantInitializationOptions>>().Value.RunInBackground);
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
+    {
+        var deadline = DateTime.UtcNow + Wait;
+        while (!condition())
+        {
+            Assert.True(DateTime.UtcNow < deadline, "condition not reached in time");
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
+    }
+}
