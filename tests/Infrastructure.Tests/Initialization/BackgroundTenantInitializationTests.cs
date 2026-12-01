@@ -279,6 +279,25 @@ public class BackgroundTenantInitializationTests
     }
 
     [Fact]
+    public async Task AContinuationOfWhenCompleted_AlwaysSeesTheFinalPhase()
+    {
+        // The phase is written before the task completes, so a hosted service that awaited WhenCompleted (or a test)
+        // never reads Running after the pass ended.
+        var completed = new TenantInitializationState();
+        var seenCompleted = completed.WhenCompleted.ContinueWith(_ => completed.Phase, TaskScheduler.Default);
+        var failed = new TenantInitializationState();
+        var seenFailed = failed.WhenCompleted.ContinueWith(_ => failed.Phase, TaskScheduler.Default);
+
+        completed.MarkCompleted();
+        failed.MarkFailed(new InvalidOperationException("system tenant"));
+
+        Assert.Equal(TenantInitializationPhase.Completed,
+            await seenCompleted.WaitAsync(Wait, TestContext.Current.CancellationToken));
+        Assert.Equal(TenantInitializationPhase.Failed,
+            await seenFailed.WaitAsync(Wait, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
     public async Task F_AHostedServiceThatAwaitsWhenCompleted_StartsItsWorkOnlyAfterThePass()
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

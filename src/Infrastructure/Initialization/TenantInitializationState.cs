@@ -31,6 +31,7 @@ public sealed class TenantInitializationState
 {
     private readonly TaskCompletionSource _completed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private volatile int _phase = (int)TenantInitializationPhase.Running;
+    private int _outcome;
 
     /// <summary>Current phase of the pass.</summary>
     public TenantInitializationPhase Phase => (TenantInitializationPhase)_phase;
@@ -52,30 +53,48 @@ public sealed class TenantInitializationState
     /// </summary>
     internal bool MarkCompleted()
     {
-        if (!_completed.TrySetResult())
+        if (!TrySetOutcome(Outcome.Completed))
         {
             return false;
         }
 
+        // The phase first, then the task: a continuation of WhenCompleted always sees the final phase.
         _phase = (int)TenantInitializationPhase.Completed;
+        _completed.TrySetResult();
         return true;
     }
 
     /// <summary>The pass failed. <c>false</c> when the shutdown canceled it first (the phase stays as it is).</summary>
     internal bool MarkFailed(Exception exception)
     {
-        if (!_completed.TrySetException(exception))
+        if (!TrySetOutcome(Outcome.Failed))
         {
             return false;
         }
 
         _phase = (int)TenantInitializationPhase.Failed;
+        _completed.TrySetException(exception);
         return true;
     }
 
     internal void MarkCanceled()
     {
         // Canceled leaves the phase Running: readiness stays false while the host shuts down.
-        _completed.TrySetCanceled();
+        if (TrySetOutcome(Outcome.Canceled))
+        {
+            _completed.TrySetCanceled();
+        }
+    }
+
+    /// <summary>The first outcome wins; every later one is ignored.</summary>
+    private bool TrySetOutcome(Outcome outcome) =>
+        Interlocked.CompareExchange(ref _outcome, (int)outcome, (int)Outcome.None) == (int)Outcome.None;
+
+    private enum Outcome
+    {
+        None,
+        Completed,
+        Failed,
+        Canceled
     }
 }
