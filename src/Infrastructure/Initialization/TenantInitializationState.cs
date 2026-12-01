@@ -1,7 +1,7 @@
 namespace Meshmakers.Octo.Services.Infrastructure.Initialization;
 
 /// <summary>
-///     Phase of the startup initialization pass that <see cref="HostedInitializer" /> runs (AB#10297).
+///     Phase of the startup initialization pass that <see cref="HostedInitializer" /> runs.
 /// </summary>
 public enum TenantInitializationPhase
 {
@@ -19,7 +19,7 @@ public enum TenantInitializationPhase
 }
 
 /// <summary>
-///     AB#10297: state of the startup initialization pass (all <see cref="IAsyncInitializationService" />s: tenant
+///     State of the startup initialization pass (all <see cref="IAsyncInitializationService" />s: tenant
 ///     setup with CK model import and data migrations, distribution event hub start, deferred tenant start, service
 ///     initializers). Read by the readiness check (<see cref="TenantInitializationHealthCheck" />) and awaited by hosted
 ///     services that must not act on tenants or the bus before the pass ended (<see cref="WhenCompleted" />).

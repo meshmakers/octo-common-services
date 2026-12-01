@@ -14,7 +14,7 @@ public static class ServiceCollectionExtensions
     }
 
     /// <summary>
-    ///     AB#10297: the state of the startup initialization pass, its options and the readiness check
+    ///     The state of the startup initialization pass, its options and the readiness check
     ///     <see cref="TenantInitializationHealthCheck" /> (tag <c>ready</c>). Registered once, however often
     ///     <see cref="AddInitializationService{TService}" /> is called.
     /// </summary>

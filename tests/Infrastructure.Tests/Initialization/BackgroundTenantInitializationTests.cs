@@ -24,7 +24,7 @@ using Xunit;
 namespace Infrastructure.Tests.Initialization;
 
 /// <summary>
-///     AB#10297 — invariant: with <see cref="TenantInitializationOptions.RunInBackground" /> the host serves
+///     Invariant: with <see cref="TenantInitializationOptions.RunInBackground" /> the host serves
 ///     <c>/healthz/live</c> while the startup initialization pass (per-tenant CK model upgrades) runs, and
 ///     <c>/healthz/ready</c> stays 503 until the pass ended. One test per abuse case of the Bug (A–F).
 /// </summary>
@@ -123,7 +123,7 @@ public class BackgroundTenantInitializationTests
     }
 
     [Fact]
-    public async Task WithoutOptIn_TheHostStartAwaitsThePass_AsBeforeAB10297()
+    public async Task WithoutOptIn_TheHostStartAwaitsThePass_AsBefore()
     {
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

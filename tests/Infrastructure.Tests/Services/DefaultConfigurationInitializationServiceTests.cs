@@ -325,7 +325,7 @@ public class DefaultConfigurationInitializationServiceTests
     }
 
     /// <summary>
-    ///     AB#10297 (AC Monitoring): one line per tenant with its duration, success and failure, in the fixed template
+    ///     One line per tenant with its duration, success and failure, in the fixed template
     ///     the Dash0 query searches for ("Tenant initialization step"), with the structured attributes the query shows.
     /// </summary>
     [Fact]

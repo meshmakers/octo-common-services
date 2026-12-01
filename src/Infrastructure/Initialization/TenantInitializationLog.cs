@@ -3,7 +3,7 @@ using Microsoft.Extensions.Logging;
 namespace Meshmakers.Octo.Services.Infrastructure.Initialization;
 
 /// <summary>
-///     AB#10297: the one log line per tenant and step of the startup initialization pass, with its duration. The
+///     The one log line per tenant and step of the startup initialization pass, with its duration. The
 ///     template is fixed so a log query can find every line (Dash0: body contains
 ///     <c>Tenant initialization step</c>; attributes <c>Step</c>, <c>TenantId</c>, <c>Outcome</c>, <c>DurationMs</c>).
 /// </summary>

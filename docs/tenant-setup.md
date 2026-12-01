@@ -105,7 +105,7 @@ pass the DI instance explicitly, Identity/Asset-Repo and the rest inherit it). `
   in-process retry would have to hold the initialization pass open (and keep the pod not Ready) or continue with
   the remaining initialization services without the system tenant — both riskier than a restart and neither
   adds anything over the container restart. Child tenants are different: their failure never stops the host, they
-  are retried in-process (above). With the background pass (AB#10297, next section) the failure stops the running host
+  are retried in-process (above). With the background pass (next section) the failure stops the running host
   with exit code 1 instead of failing its start; the outcome - a container restart - is the same.
 - Tests: `tests/Infrastructure.Tests/Services/TenantSetupRetryTests.cs` (backoff, store down, startup loop with a
   failing tenant that is enabled after MongoDB returns without restart, health, metrics, registry). Tests use one
@@ -122,14 +122,14 @@ and throws, so the tenant stays `Creating` and every retry path keeps driving it
 additive — an older producer never sends it, an older consumer falls into its unexpected-result branch,
 which does not mark the tenant provisioned either.
 
-## Startup initialization and readiness (AB#10297)
+## Startup initialization and readiness
 
 `HostedInitializer` runs the **startup initialization pass**: every `IAsyncInitializationService` in `Order`
 (10 tenant setup with CK model import and CK model data migrations, 20 distribution event hub start, 30 deferred
 tenant start incl. service-managed blueprint roll-forward, then the services' own initializers such as the CK method
 hosts). By default the host awaits the pass before the next hosted service starts, and Kestrel binds only after every
 hosted service started - so the port stays closed for the whole pass. With a CK model bump every tenant is upgraded on
-the first start (r3.5.90, System.Communication 4.20.0 -> 4.21.0: ~10 min for 34 tenants on test-2); the startup probe
+the first start (System.Communication 4.20.0 -> 4.21.0: ~10 min for 34 tenants on a test cluster); the startup probe
 (`/healthz/live`, 10 min budget) killed the pod mid-upgrade and the release failed with `Progress deadline exceeded`.
 
 **Opt-in: `AddOctoServiceInfrastructure(...).RunTenantInitializationInBackground()`** (`TenantInitializationOptions.RunInBackground`):
@@ -143,7 +143,7 @@ the first start (r3.5.90, System.Communication 4.20.0 -> 4.21.0: ~10 min for 34 
 | pass hangs | startup probe kills the pod after its budget | pod stays live and not ready; Warning `Tenant initialization pass still running after N s` every `ProgressLogInterval` (60 s) |
 | shutdown during the pass | - | `StopAsync` waits for the pass only up to the host deadline; `WhenCompleted` is canceled, and a pass that still ends afterwards leaves readiness false |
 
-- **Readiness is global, not per tenant.** A child tenant whose setup fails does not keep the pass running (AB#4690:
+- **Readiness is global, not per tenant.** A child tenant whose setup fails does not keep the pass running (it is
   logged, retried in the background, shown by the `TenantSetup` check, which is deliberately not tagged `ready`); the
   pass completes and the service serves the other tenants.
 - **Opt in only when every hosted service registered after the initializer was checked.** The first
@@ -152,7 +152,7 @@ the first start (r3.5.90, System.Communication 4.20.0 -> 4.21.0: ~10 min for 34 
   the pass completed, faults when it failed, is canceled at shutdown). The same holds for
   `IHostApplicationLifetime.ApplicationStarted` callbacks: in background mode they fire while the pass runs (only the
   system tenant is not guaranteed to be set up yet), so a callback that needs tenants awaits the pass as well.
-  Checked on 2026-12-01 (AB#10297 inventory):
+  Checked on 2026-12-01:
   communication-controller opts in (its `PipelineMethodHeartbeatService` awaits the pass); ai, bot, asset-repo and
   identity have hosted services that start tenant work at once or after 30-120 s and stay on the default until they are
   gated (follow-up Bugs); mcp, platform and report register no hosted service after the initializer.

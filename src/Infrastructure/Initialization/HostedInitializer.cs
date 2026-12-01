@@ -16,9 +16,9 @@ namespace Meshmakers.Octo.Services.Infrastructure.Initialization;
 ///         binds only after all of them, so the port stays closed for the whole pass.
 ///     </para>
 ///     <para>
-///         AB#10297, <see cref="TenantInitializationOptions.RunInBackground" />: <see cref="StartAsync" /> starts the
+///         With <see cref="TenantInitializationOptions.RunInBackground" />: <see cref="StartAsync" /> starts the
 ///         pass and returns at once, so Kestrel binds and the startup/liveness probes pass while per-tenant CK model
-///         upgrades run (r3.5.90 on test-2: ~10 min of upgrades, the pod was killed by its startup probe and the
+///         upgrades run (on a test cluster ~10 min of upgrades: the pod was killed by its startup probe and the
 ///         release failed). <see cref="TenantInitializationHealthCheck" /> keeps readiness false until the pass ended. A
 ///         failure of the pass as a whole (it used to fail the host start) logs Critical, sets exit code 1 and stops the
 ///         host. While the pass runs a progress line is logged every
@@ -139,7 +139,7 @@ internal class HostedInitializer : IHostedService
                 return;
             }
 
-            // Same outcome as a failed host start before AB#10297: the process ends with a non-zero exit code, so
+            // Same outcome as a failed host start before this change: the process ends with a non-zero exit code, so
             // Kubernetes restarts it and the failure is visible - never a pod that is live but silently never ready.
             _logger.LogCritical(ex,
                 "Tenant initialization pass failed after {DurationMs} ms; stopping the service with exit code 1",

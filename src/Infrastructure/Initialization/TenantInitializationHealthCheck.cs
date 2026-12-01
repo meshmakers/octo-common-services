@@ -3,7 +3,7 @@ using Microsoft.Extensions.Diagnostics.HealthChecks;
 namespace Meshmakers.Octo.Services.Infrastructure.Initialization;
 
 /// <summary>
-///     AB#10297: readiness of the startup initialization pass. Tagged <c>ready</c>, so <c>/healthz/ready</c> answers
+///     Readiness of the startup initialization pass. Tagged <c>ready</c>, so <c>/healthz/ready</c> answers
 ///     503 while the pass runs (tenant setup, CK model upgrades, bus start, tenant start) and after it failed; the
 ///     Kubernetes Service then routes no request to the pod. <c>/healthz/live</c> runs no check and is unaffected, so
 ///     the startup and liveness probes pass while the pass runs.

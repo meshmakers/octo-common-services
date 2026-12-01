@@ -6,7 +6,7 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 namespace Microsoft.Extensions.DependencyInjection;
 
 /// <summary>
-///     AB#10297: opt-in to the background startup initialization pass.
+///     Opt-in to the background startup initialization pass.
 /// </summary>
 public static class TenantInitializationBuilderExtensions
 {
