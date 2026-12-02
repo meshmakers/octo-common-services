@@ -14,6 +14,16 @@ entries are grouped by work item until a release assigns the version.
   communication controller sets it on its REST fallback event, so the role-missing calls of service tokens can be
   counted before that fallback closes for them.
 
+- **AB#10297** — opt-in background startup initialization: `AddOctoServiceInfrastructure(...).RunTenantInitializationInBackground()`
+  lets `HostedInitializer` run the startup pass (tenant setup with CK model upgrades, bus start, tenant start, service
+  initializers) in the background, so Kestrel binds and `/healthz/live` answers at once; the new readiness check
+  `TenantInitialization` (tag `ready`) keeps `/healthz/ready` at 503 until the pass ended. A failure of the pass as a
+  whole logs Critical and stops the host with exit code 1; a running pass logs its progress every 60 s.
+  `TenantInitializationState.WhenCompleted` lets hosted services wait for the pass. Default off: hosts that do not opt in
+  behave as before (the check reports healthy once the host started). New log line per tenant and step:
+  `Tenant initialization step {Step} for tenant '{TenantId}' {Outcome} in {DurationMs} ms` (all hosts).
+  Docs: `docs/tenant-setup.md`, "Startup initialization and readiness".
+
 - **AB#10108** (security) — `ImportRtCommandRequest.InitiatedByRoleNames`: the role names of the caller that started
   an RT import through the API (from its token). The consumer passes them to the engine (`RtImportCallerContext.Roles`),
   which applies the caller's data-permission write rules to the import. Optional and additive on the wire; a message

@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Diagnostics;
 using Meshmakers.Octo.Common.DistributionEventHub.Services;
 using Meshmakers.Octo.ConstructionKit.Contracts;
 using Meshmakers.Octo.ConstructionKit.Contracts.BlueprintCatalogs;
@@ -9,6 +10,7 @@ using Meshmakers.Octo.Runtime.Contracts.MongoDb;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb.TenantLifecycle;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Commands;
+using Meshmakers.Octo.Services.Infrastructure.Initialization;
 using Meshmakers.Octo.Services.Infrastructure.Migrations;
 
 namespace Meshmakers.Octo.Services.Infrastructure.Services;
@@ -981,12 +983,17 @@ public abstract class DefaultConfigurationCreatorServiceStandardized : DefaultCo
             async (tenantId, _) =>
             {
                 _logger.LogInformation("Starting deferred tenant '{TenantId}'", tenantId);
+                var startedAt = Stopwatch.GetTimestamp();
                 try
                 {
                     await StartTenantAsync(tenantId).ConfigureAwait(false);
+                    TenantInitializationLog.Succeeded(_logger, TenantInitializationLog.StartStep, tenantId,
+                        Stopwatch.GetElapsedTime(startedAt));
                 }
                 catch (Exception ex)
                 {
+                    TenantInitializationLog.Failed(_logger, TenantInitializationLog.StartStep, tenantId,
+                        Stopwatch.GetElapsedTime(startedAt));
                     _logger.LogError(ex, "Failed to start deferred tenant '{TenantId}'", tenantId);
                     failedTenants.Add(tenantId);
                     await OnTenantStartFailedAsync(tenantId, ex).ConfigureAwait(false);
