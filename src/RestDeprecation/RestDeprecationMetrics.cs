@@ -1,4 +1,3 @@
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Diagnostics.Metrics;
 using System.Security.Claims;
@@ -20,8 +19,9 @@ namespace Meshmakers.Octo.Services.RestDeprecation;
 ///     carry an entity id in their client id and are all reported as <c>octo-pipeline-sa</c>; a standalone account with a
 ///     custom client id outside the prefix is reported as itself. <c>status_class</c> is <c>1xx</c> … <c>5xx</c>. No tenant, user name, <c>sub</c>,
 ///     parameter or token — the same rule as <c>Meshmakers.Octo.Methods</c>. The values are bounded: the endpoint set is
-///     fixed in code, and after <see cref="MaxClientIds" /> distinct client ids further ones are counted as
-///     <c>other</c>.
+///     fixed in code, and after <see cref="DeprecatedCallClientId.MaxClientIds" /> distinct client ids further ones are counted as
+///     <c>other</c>. The client id rules are <see cref="DeprecatedCallClientId" /> (shared with
+///     <c>octo.graphql.deprecated.calls</c>).
 /// </remarks>
 public static class RestDeprecationMetrics
 {
@@ -35,34 +35,13 @@ public static class RestDeprecationMetrics
     internal const string ClientIdTag = "client_id";
     internal const string StatusClassTag = "status_class";
 
-    internal const string Anonymous = "anonymous";
-    internal const string Other = "other";
+    internal const string Other = DeprecatedCallClientId.Other;
     internal const string AnyMethod = "ANY";
-    internal const string ClientIdClaim = "client_id";
-
-    /// <summary>
-    ///     Prefix of the pipeline service accounts (<c>octo-pipeline-sa-{adapterRtId}</c> or, standalone,
-    ///     <c>octo-pipeline-sa-{configurationRtId}</c>); their id carries a runtime id, which is entity data and unbounded,
-    ///     so they share the single label value <see cref="PipelineServiceAccountLabel" />. Custom client ids outside the
-    ///     prefix are not matched.
-    /// </summary>
-    internal const string PipelineServiceAccountPrefix = "octo-pipeline-sa-";
-
-    /// <summary>Label value of every pipeline service account.</summary>
-    internal const string PipelineServiceAccountLabel = "octo-pipeline-sa";
-
-    /// <summary>Upper bound of distinct <c>client_id</c> label values per process.</summary>
-    internal const int MaxClientIds = 1000;
-
-    /// <summary>Longest client id reported as itself; longer values are reported as <c>other</c>.</summary>
-    internal const int MaxClientIdLength = 200;
 
     private static readonly Meter Meter = new(MeterName);
 
     private static readonly Counter<long> Calls = Meter.CreateCounter<long>(CallsName,
         description: "Calls of deprecated REST operations by endpoint (method + route template), client id and status class");
-
-    private static readonly ConcurrentDictionary<string, byte> KnownClientIds = new(StringComparer.Ordinal);
 
     /// <summary>Counts one call of a deprecated operation.</summary>
     internal static void RecordCall(HttpContext context, Endpoint endpoint)
@@ -98,45 +77,11 @@ public static class RestDeprecationMetrics
         return method + " " + template;
     }
 
-    /// <summary>The <c>client_id</c> claim of the authenticated caller, <c>anonymous</c> otherwise.</summary>
-    internal static string ClientIdLabel(ClaimsPrincipal? user)
-    {
-        if (user?.Identity?.IsAuthenticated != true)
-        {
-            return Anonymous;
-        }
-
-        var clientId = user.FindFirst(ClientIdClaim)?.Value;
-        if (string.IsNullOrEmpty(clientId))
-        {
-            return Anonymous;
-        }
-
-        // Before the length check and the cap: the tenant must never reach the label, and the accounts use no cap slot.
-        if (clientId.StartsWith(PipelineServiceAccountPrefix, StringComparison.OrdinalIgnoreCase))
-        {
-            return PipelineServiceAccountLabel;
-        }
-
-        if (clientId.Length > MaxClientIdLength)
-        {
-            return Other;
-        }
-
-        if (KnownClientIds.ContainsKey(clientId))
-        {
-            return clientId;
-        }
-
-        // not atomic against a burst; the bound holds up to the number of racing threads, which is fine for a safety valve
-        if (KnownClientIds.Count >= MaxClientIds)
-        {
-            return Other;
-        }
-
-        KnownClientIds.TryAdd(clientId, 0);
-        return clientId;
-    }
+    /// <summary>
+    ///     The <c>client_id</c> claim of the authenticated caller, <c>anonymous</c> otherwise; the rules live in
+    ///     <see cref="DeprecatedCallClientId" />, shared with the GraphQL deprecation counter.
+    /// </summary>
+    internal static string ClientIdLabel(ClaimsPrincipal? user) => DeprecatedCallClientId.Label(user);
 
     /// <summary><c>1xx</c> … <c>5xx</c>; anything outside 100–599 is <c>other</c>.</summary>
     internal static string StatusClassLabel(int statusCode)

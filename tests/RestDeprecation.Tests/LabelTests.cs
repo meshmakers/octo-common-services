@@ -73,7 +73,7 @@ public class LabelTests
     public void ClientId_PipelineServiceAccount_TooLong_IsStillTheSharedLabel()
     {
         var principal = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim("client_id", "octo-pipeline-sa-" + new string('t', RestDeprecationMetrics.MaxClientIdLength))],
+            [new Claim("client_id", "octo-pipeline-sa-" + new string('t', DeprecatedCallClientId.MaxClientIdLength))],
             "Bearer"));
 
         Assert.Equal("octo-pipeline-sa", RestDeprecationMetrics.ClientIdLabel(principal));
@@ -83,10 +83,39 @@ public class LabelTests
     public void ClientId_TooLong_IsOther()
     {
         var principal = new ClaimsPrincipal(new ClaimsIdentity(
-            [new Claim("client_id", new string('c', RestDeprecationMetrics.MaxClientIdLength + 1))], "Bearer"));
+            [new Claim("client_id", new string('c', DeprecatedCallClientId.MaxClientIdLength + 1))], "Bearer"));
 
         Assert.Equal("other", RestDeprecationMetrics.ClientIdLabel(principal));
     }
+
+    [Fact]
+    public void ClientId_RestLabelIsTheSharedLabel()
+    {
+        // octo.graphql.deprecated.calls uses DeprecatedCallClientId directly; the REST label must be the same
+        // code, not a copy that can drift.
+        var principal = new ClaimsPrincipal(new ClaimsIdentity([new Claim("client_id", "octo-studio")], "Bearer"));
+
+        Assert.Equal(DeprecatedCallClientId.Label(principal), RestDeprecationMetrics.ClientIdLabel(principal));
+        Assert.Equal("octo-studio", DeprecatedCallClientId.Label(principal));
+    }
+
+    [Fact]
+    public void ClientId_AfterTheCap_NewIdsAreOther_KnownIdsStay()
+    {
+        var known = new DeprecatedCallClientId.KnownClientIds();
+        for (var i = 0; i < DeprecatedCallClientId.MaxClientIds; i++)
+        {
+            Assert.Equal("client-" + i, DeprecatedCallClientId.Label(Client("client-" + i), known));
+        }
+
+        Assert.Equal("other", DeprecatedCallClientId.Label(Client("one-too-many"), known));
+        Assert.Equal("client-7", DeprecatedCallClientId.Label(Client("client-7"), known));
+        // the pipeline service accounts use no cap slot
+        Assert.Equal("octo-pipeline-sa", DeprecatedCallClientId.Label(Client("octo-pipeline-sa-abc"), known));
+    }
+
+    private static ClaimsPrincipal Client(string clientId) =>
+        new(new ClaimsIdentity([new Claim("client_id", clientId)], "Bearer"));
 
     private static RouteEndpoint Endpoint(string template, params object[] metadata)
     {
