@@ -73,6 +73,7 @@ still counts the call.
 | `outcome` | `SUCCESS`, `ACCEPTED` (long-running operation), the error code (`METHOD_*` or a declared business error), or `CALLER_CANCELLED` |
 | `durationMs` | duration of the call |
 | `replayOf` | **first invocation id** when the call was answered from the idempotency store (`CkMethodInvocationFacts.ReplayOf`, set by the idempotency filter); absent otherwise |
+| `tokenKind` | optional (AB#10054): `user` (token with a `sub` claim) or `service` (client-credentials token, no `sub`), `CkMethodAuditTokenKinds`; written **only** when the producer sets `CkMethodAuditRecord.TokenKind` (today the REST fallback of the communication controller), absent otherwise |
 
 Level: `Information` for success and accepted, `Error` for `METHOD_HANDLER_FAILED`, `METHOD_TIMEOUT` and `METHOD_OUTCOME_UNKNOWN`,
 `Warning` for everything else (refusals, business errors, cancellation). Text values are cut at 256 characters and control

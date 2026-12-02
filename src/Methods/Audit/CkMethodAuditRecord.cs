@@ -46,7 +46,23 @@ public static class CkMethodAuditEvent
 
         /// <summary>Id of the first invocation when the call was answered from the idempotency store; absent otherwise.</summary>
         public const string ReplayOf = "replayOf";
+
+        /// <summary>
+        ///     Kind of the caller's token (<c>user</c> or <c>service</c>, see <see cref="CkMethodAuditTokenKinds" />);
+        ///     written only when the producer set it (AB#10054).
+        /// </summary>
+        public const string TokenKind = "tokenKind";
     }
+}
+
+/// <summary>Values of <see cref="CkMethodAuditRecord.TokenKind" /> (the <c>token_kind</c> label of the tenant authorization metrics).</summary>
+public static class CkMethodAuditTokenKinds
+{
+    /// <summary>A token with a <c>sub</c> claim (a person).</summary>
+    public const string User = "user";
+
+    /// <summary>A client-credentials token (no <c>sub</c> claim).</summary>
+    public const string Service = "service";
 }
 
 /// <summary>Outcome values of the audit event beside the error codes of <see cref="CkMethodErrorCodes" />.</summary>
@@ -109,6 +125,12 @@ public sealed record CkMethodAuditRecord
 
     /// <summary>First invocation id when this call is a replay.</summary>
     public Guid? ReplayOf { get; init; }
+
+    /// <summary>
+    ///     Optional kind of the caller's token, <see cref="CkMethodAuditTokenKinds" /> (AB#10054). Additive: <c>null</c> in
+    ///     every record of a producer that does not set it, and then the event carries no <c>tokenKind</c> key at all.
+    /// </summary>
+    public string? TokenKind { get; init; }
 
     /// <summary>The outcome of a response: success, accepted, or the error code. Never the error parameters or the result.</summary>
     public static string OutcomeOf(CkMethodResponse response)
@@ -175,6 +197,11 @@ public sealed record CkMethodAuditRecord
             [CkMethodAuditEvent.Keys.DurationMs] = ((long)Duration.TotalMilliseconds).ToString(CultureInfo.InvariantCulture),
             [CkMethodAuditEvent.Keys.ReplayOf] = ReplayOf?.ToString(),
         };
+        if (Clean(TokenKind) is { } tokenKind)
+        {
+            metadata[CkMethodAuditEvent.Keys.TokenKind] = tokenKind;
+        }
+
         var message = string.Create(CultureInfo.InvariantCulture,
             $"CK method {Clean(MethodId)} invoked by {Clean(CallerSubject) ?? "unknown caller"} " +
             $"via {Clean(Transport)}: {Clean(Outcome)}{(ReplayOf is null ? string.Empty : " (replay)")} in {(long)Duration.TotalMilliseconds} ms");

@@ -7,6 +7,13 @@ entries are grouped by work item until a release assigns the version.
 
 ### Added
 
+- **AB#10054** (security) — `CkMethodAuditRecord.TokenKind` (optional, `string?`) with the values of
+  `CkMethodAuditTokenKinds` (`user`, `service`) and the metadata key `CkMethodAuditEvent.Keys.TokenKind` (`tokenKind`).
+  The key is written only when the producer sets the member, so records and events of producers that do not set it are
+  unchanged (same keys, same message, same level); old serialized records deserialize with `TokenKind = null`. The
+  communication controller sets it on its REST fallback event, so the role-missing calls of service tokens can be
+  counted before that fallback closes for them.
+
 - **AB#10108** (security) — `ImportRtCommandRequest.InitiatedByRoleNames`: the role names of the caller that started
   an RT import through the API (from its token). The consumer passes them to the engine (`RtImportCallerContext.Roles`),
   which applies the caller's data-permission write rules to the import. Optional and additive on the wire; a message
