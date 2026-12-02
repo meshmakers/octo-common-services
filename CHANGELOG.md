@@ -7,6 +7,12 @@ entries are grouped by work item until a release assigns the version.
 
 ### Added
 
+- **AB#10393** — `DeprecatedCallClientId` (public, `Meshmakers.Octo.Services.RestDeprecation`): the `client_id` label
+  rules of `octo.rest.deprecated.calls` (validated token claim, `anonymous`, `octo-pipeline-sa-*` → `octo-pipeline-sa`,
+  longer than 200 characters or after 1000 distinct ids → `other`) as one public method `Label(ClaimsPrincipal?)`, so the asset
+  repository's `octo.graphql.deprecated.calls` uses the same code instead of a copy. The REST counter's labels are
+  unchanged; both counters share the process-wide set of known client ids. Docs: `docs/rest-deprecation.md`.
+
 - **AB#10054** (security) — `CkMethodAuditRecord.TokenKind` (optional, `string?`) with the values of
   `CkMethodAuditTokenKinds` (`user`, `service`) and the metadata key `CkMethodAuditEvent.Keys.TokenKind` (`tokenKind`).
   The key is written only when the producer sets the member, so records and events of producers that do not set it are

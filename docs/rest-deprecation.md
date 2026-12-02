@@ -137,7 +137,10 @@ line). Swagger UI shows the operation struck through. Unmarked operations are no
   entity data, so every client id with that prefix is reported as the single value `octo-pipeline-sa` (prefix match,
   case-insensitive, before the cap below). A standalone account may also carry a custom client id outside the prefix; that
   one is reported as itself, so a query for `octo-pipeline-sa` does not include it. After 1000 distinct client ids per process, and for ids longer than 200 characters, the value
-  is `other`.
+  is `other`. The rules live in the public class `DeprecatedCallClientId` (`DeprecatedCallClientId.Label(user)`), so
+  other deprecation counters use the same code instead of a copy: the asset repository's
+  `octo.graphql.deprecated.calls` (deprecated GraphQL fields and mutations, octo-asset-repo-services
+  `docs/graphql-deprecation.md`). The set of known client ids, and so the cap, is shared by every counter of the process.
 - `status_class`: `1xx` … `5xx`.
 - Never a tenant id, user name, `sub`, parameter or token — the same rule as `Meshmakers.Octo.Methods`. A test
   (`RestDeprecationTests.Counter_NeverCarriesTenantUserOrSubject`) checks every label value with a `MeterListener`.
@@ -186,7 +189,8 @@ An endpoint can be removed (F6.2) when the query shows no first-party client and
   malformed or out-of-order configured date fail the start, naming the action and the configuration key; a wave
   without configuration starts.
 - `LabelTests` — status classes, `ANY` for endpoints without a method restriction, client id rules (incl.
-  `octo-pipeline-sa`).
+  `octo-pipeline-sa`), the client id cap on an own set of known ids, and that the REST label is
+  `DeprecatedCallClientId.Label`.
 
 `tests/Observability.Tests/MeterRegistrationTests.RestDeprecationMeter_IsRegistered_AndStartupFilterInstalled` pins the
 meter registration and the startup filter in `AddObservability()`.
