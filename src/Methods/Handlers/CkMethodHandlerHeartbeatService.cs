@@ -117,9 +117,9 @@ internal sealed class CkMethodHandlerHeartbeatService(
         }
     }
 
-    public ValueTask DisposeAsync()
+    // Not disposed: the host may dispose this service before StopAsync runs, which must still cancel it.
+    public async ValueTask DisposeAsync()
     {
-        _stopping.Dispose();
-        return ValueTask.CompletedTask;
+        await _stopping.CancelAsync().ConfigureAwait(false);
     }
 }

@@ -134,6 +134,11 @@ entries are grouped by work item until a release assigns the version.
 
 ### Fixed
 
+- **AB#10478** — `CkMethodHandlerHeartbeatService.StopAsync` no longer throws `ObjectDisposedException` when the host
+  disposed the service first (a test host torn down from two sides, more often under load): `DisposeAsync` now only
+  cancels the heartbeat's token source instead of disposing it, so a later `StopAsync` still stops the loop and
+  withdraws the handler.
+
 - **AB#9100** (tests) — integration tests that failed now and then on loaded CI agents: the method bus tests
   (`CkMethodAuthorizationBusTests`, `CkMethodReplicaSharingBusTests`) send their first call only once the gateway's handler registry
   lists every handler instance they started (`HandlerReadiness`), and a failed call names its error code, parameters and the
