@@ -20,6 +20,8 @@ public class StartupHealthCheck: IHealthCheck
             return Task.FromResult(HealthCheckResult.Healthy("The startup task has completed."));
         }
 
-        return Task.FromResult(HealthCheckResult.Unhealthy("That startup task is still running."));
+        // Still starting is no error (AB#10535): Degraded with the not-ready marker, so /healthz/ready answers 503
+        // and DefaultHealthCheckService logs Warning instead of Error on every probe.
+        return Task.FromResult(ReadinessHealthCheck.NotReady("That startup task is still running."));
     }
 }

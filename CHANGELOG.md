@@ -126,6 +126,20 @@ entries are grouped by work item until a release assigns the version.
 
 ### Changed
 
+- **AB#10535** — A running tenant initialization pass is no longer logged at Error on every readiness probe.
+  `TenantInitializationHealthCheck` reports **Degraded** with the data entry `octo.readiness.notReady = true` while the
+  pass runs (logged at Warning by `DefaultHealthCheckService`), and **Unhealthy** (Error) only when the pass failed or
+  runs longer than the new option `TenantInitializationOptions.RunningBudget` (default 10 minutes, configuration
+  `TenantInitialization:RunningBudget`, `0` turns it off; `RunningBudget` and `ProgressLogInterval` are now read from
+  the section `TenantInitialization`, `OCTO_TenantInitialization__<Option>`, `RunInBackground` stays code-only;
+  code-set values win in any registration order). The new constructor parameter of `TenantInitializationHealthCheck` comes after `timeProvider`,
+  so existing positional calls still compile. `StartupHealthCheck` reports the same while the startup task runs. New
+  `ReadinessHealthCheck` (Observability): `/healthz/ready` and `/health` of `MapObservability` answer 503 for a report
+  that holds such a marked Degraded entry (`ReadinessHealthCheck.WritePlainText` is public for hosts that map their own
+  readiness endpoint), so readiness is unchanged (503 until the pass ended, AB#10297); every other
+  Degraded check keeps 200. Services that use `MapObservability` inherit it without own code. Docs:
+  `docs/tenant-setup.md`, "Startup initialization and readiness".
+
 - **AB#9595** — NuGet dependencies raised to the newest versions of the .NET 10 line (Microsoft.* stays on 10.0.15; 11.x
   moves with AB#9580): OpenTelemetry 1.21.0 (Prometheus exporter 1.21.0-beta.1), NLog 6.2.2, NLog.Web 6.3.0,
   Microsoft.IdentityModel 8.23.0, Microsoft.OpenApi 2.13.1, Swashbuckle.AspNetCore.SwaggerUI 11.0.1 (generated OpenAPI

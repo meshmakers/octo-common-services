@@ -60,9 +60,12 @@ public static class WebApplicationExtensions
         {
             ResponseWriter = ResponseWriter.WriteResponse
         }).Add(RequireAuthenticatedCaller);
+        // AB#10535: a ready check that is only "not ready yet" reports Degraded with the not-ready marker (logged at
+        // Warning, not at Error); the writer answers 503 for it, so readiness itself is unchanged (AB#10297).
         app.MapHealthChecks("/healthz/ready", new HealthCheckOptions
         {
-            Predicate = healthCheck => healthCheck.Tags.Contains("ready")
+            Predicate = healthCheck => healthCheck.Tags.Contains("ready"),
+            ResponseWriter = ReadinessHealthCheck.WritePlainText
         });
         app.MapHealthChecks("/healthz/live", new HealthCheckOptions
         {
