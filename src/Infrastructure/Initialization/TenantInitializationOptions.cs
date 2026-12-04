@@ -30,7 +30,7 @@ public sealed class TenantInitializationOptions
     ///     answers 503 and the check is logged at Warning. Beyond it, and after a failed pass, the check is Unhealthy and
     ///     logged at Error on every readiness probe. <see cref="TimeSpan.Zero" /> or less turns the budget off (a running
     ///     pass is never an error). Configuration: <c>TenantInitialization:RunningBudget</c> (environment variable
-    ///     <c>TenantInitialization__RunningBudget</c>, e.g. <c>00:20:00</c>).
+    ///     <c>OCTO_TenantInitialization__RunningBudget</c>, e.g. <c>00:20:00</c>).
     /// </summary>
     public TimeSpan RunningBudget { get; set; } = TimeSpan.FromMinutes(10);
 }

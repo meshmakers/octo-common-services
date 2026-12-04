@@ -24,8 +24,8 @@ namespace Meshmakers.Octo.Services.Infrastructure.Initialization;
 /// </remarks>
 public sealed class TenantInitializationHealthCheck(
     TenantInitializationState state,
-    IOptions<TenantInitializationOptions>? options = null,
-    TimeProvider? timeProvider = null)
+    TimeProvider? timeProvider = null,
+    IOptions<TenantInitializationOptions>? options = null)
     : IHealthCheck
 {
     /// <summary>Name the check is registered under.</summary>

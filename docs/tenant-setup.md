@@ -170,7 +170,9 @@ the first start (System.Communication 4.20.0 -> 4.21.0: ~10 min for 34 tenants o
   `ResponseWriter = ReadinessHealthCheck.WritePlainText` (public), otherwise a running pass answers 200.
 
 All three options are bound from the configuration section `TenantInitialization` (environment variables
-`TenantInitialization__<Option>`); values set in code (`RunTenantInitializationInBackground()`) win over the section.
+`OCTO_TenantInitialization__<Option>`, e.g. `OCTO_TenantInitialization__RunningBudget=00:20:00`); values set in code
+(`Configure<TenantInitializationOptions>`, `RunTenantInitializationInBackground()`) win over the section in any
+registration order.
 
 | Option (`TenantInitializationOptions`, section `TenantInitialization`) | Default | Meaning |
 |---|---|---|

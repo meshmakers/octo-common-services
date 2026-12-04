@@ -477,8 +477,8 @@ public class BackgroundTenantInitializationTests
         var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 4, 7, 0, 46, TimeSpan.Zero));
         var state = new TenantInitializationState();
         state.MarkStarted(time.GetUtcNow());
-        var check = new TenantInitializationHealthCheck(state,
-            Options.Create(new TenantInitializationOptions { RunningBudget = TimeSpan.Zero }), time);
+        var check = new TenantInitializationHealthCheck(state, time,
+            Options.Create(new TenantInitializationOptions { RunningBudget = TimeSpan.Zero }));
 
         time.Advance(TimeSpan.FromHours(5));
         var result = await check.CheckHealthAsync(new HealthCheckContext(), TestContext.Current.CancellationToken);
@@ -502,6 +502,55 @@ public class BackgroundTenantInitializationTests
         var options = sp.GetRequiredService<IOptions<TenantInitializationOptions>>().Value;
         Assert.Equal(TimeSpan.FromMinutes(20), options.RunningBudget);
         Assert.True(options.RunInBackground);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AB10535_ACodeSetValue_WinsOverTheSection_InEitherRegistrationOrder(bool codeFirst)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TenantInitialization:RunInBackground"] = "false",
+            ["TenantInitialization:RunningBudget"] = "00:20:00"
+        });
+        void CodeSet(IServiceCollection s) => s.Configure<TenantInitializationOptions>(o =>
+        {
+            o.RunInBackground = true;
+            o.RunningBudget = TimeSpan.FromMinutes(3);
+        });
+        if (codeFirst)
+        {
+            CodeSet(builder.Services);
+        }
+
+        builder.Services.AddInitializationService<NoOpInitialization>();
+        if (!codeFirst)
+        {
+            CodeSet(builder.Services);
+        }
+
+        using var sp = builder.Services.BuildServiceProvider();
+        var options = sp.GetRequiredService<IOptions<TenantInitializationOptions>>().Value;
+
+        Assert.True(options.RunInBackground);
+        Assert.Equal(TimeSpan.FromMinutes(3), options.RunningBudget);
+    }
+
+    [Fact]
+    public async Task AB10535_ThePositionalTimeProviderParameter_StaysTheSecond()
+    {
+        // Source compatibility of the packaged public type: new TenantInitializationHealthCheck(state, timeProvider).
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 4, 7, 0, 0, TimeSpan.Zero));
+        var state = new TenantInitializationState();
+        state.MarkStarted(time.GetUtcNow());
+        var check = new TenantInitializationHealthCheck(state, time);
+
+        time.Advance(TimeSpan.FromMinutes(11));
+        var result = await check.CheckHealthAsync(new HealthCheckContext(), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HealthStatus.Unhealthy, result.Status);
     }
 
     [Fact]
