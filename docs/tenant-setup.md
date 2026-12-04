@@ -169,14 +169,15 @@ the first start (System.Communication 4.20.0 -> 4.21.0: ~10 min for 34 tenants o
   A service that maps its own readiness endpoint instead of `MapObservability` must set
   `ResponseWriter = ReadinessHealthCheck.WritePlainText` (public), otherwise a running pass answers 200.
 
-All three options are bound from the configuration section `TenantInitialization` (environment variables
-`OCTO_TenantInitialization__<Option>`, e.g. `OCTO_TenantInitialization__RunningBudget=00:20:00`); values set in code
-(`Configure<TenantInitializationOptions>`, `RunTenantInitializationInBackground()`) win over the section in any
-registration order.
+`RunningBudget` and `ProgressLogInterval` are read from the configuration section `TenantInitialization`
+(environment variables `OCTO_TenantInitialization__<Option>`, e.g. `OCTO_TenantInitialization__RunningBudget=00:20:00`);
+values set in code (`Configure<TenantInitializationOptions>`) win over the section in any registration order.
+`RunInBackground` is code-only: a chart value cannot switch a host into background mode whose hosted services were not
+checked to await the pass.
 
 | Option (`TenantInitializationOptions`, section `TenantInitialization`) | Default | Meaning |
 |---|---|---|
-| `RunInBackground` | `false` | set with `RunTenantInitializationInBackground()` (table above) |
+| `RunInBackground` | `false` | code only: `RunTenantInitializationInBackground()` (table above); not read from configuration |
 | `ProgressLogInterval` | `00:01:00` | Warning `Tenant initialization pass still running after N s` while a background pass runs |
 | `RunningBudget` | `00:10:00` | how long a running pass is not an error; beyond it the readiness check is Unhealthy and logged at Error on every probe. `00:00:00` turns it off |
 

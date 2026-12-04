@@ -130,9 +130,9 @@ entries are grouped by work item until a release assigns the version.
   `TenantInitializationHealthCheck` reports **Degraded** with the data entry `octo.readiness.notReady = true` while the
   pass runs (logged at Warning by `DefaultHealthCheckService`), and **Unhealthy** (Error) only when the pass failed or
   runs longer than the new option `TenantInitializationOptions.RunningBudget` (default 10 minutes, configuration
-  `TenantInitialization:RunningBudget`, `0` turns it off; the options are now bound from the section
-  `TenantInitialization`, all three options, `OCTO_TenantInitialization__<Option>`; code-set values win in any
-  registration order). The new constructor parameter of `TenantInitializationHealthCheck` comes after `timeProvider`,
+  `TenantInitialization:RunningBudget`, `0` turns it off; `RunningBudget` and `ProgressLogInterval` are now read from
+  the section `TenantInitialization`, `OCTO_TenantInitialization__<Option>`, `RunInBackground` stays code-only;
+  code-set values win in any registration order). The new constructor parameter of `TenantInitializationHealthCheck` comes after `timeProvider`,
   so existing positional calls still compile. `StartupHealthCheck` reports the same while the startup task runs. New
   `ReadinessHealthCheck` (Observability): `/healthz/ready` and `/health` of `MapObservability` answer 503 for a report
   that holds such a marked Degraded entry (`ReadinessHealthCheck.WritePlainText` is public for hosts that map their own

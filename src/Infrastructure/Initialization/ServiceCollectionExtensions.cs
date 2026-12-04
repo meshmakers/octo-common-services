@@ -29,16 +29,37 @@ public static class ServiceCollectionExtensions
 
         services.AddSingleton<TenantInitializationState>();
         services.AddOptions<TenantInitializationOptions>();
-        // Bound from the section TenantInitialization when the host has a configuration (every service host does);
-        // without one (a bare ServiceCollection) the defaults and the code-set options apply. Inserted FIRST: configure
-        // callbacks run in registration order, so a value set in code (Configure<TenantInitializationOptions>,
-        // RunTenantInitializationInBackground()) wins over the section whether it was registered before or after the
-        // first AddInitializationService call.
+        // RunningBudget and ProgressLogInterval are read from the section TenantInitialization when the host has a
+        // configuration (every service host does); without one (a bare ServiceCollection) the defaults and the code-set
+        // options apply. RunInBackground stays code-only (RunTenantInitializationInBackground()): it is safe only for a
+        // host whose hosted services were checked to await the pass, which configuration cannot know. Inserted FIRST:
+        // configure callbacks run in registration order, so a value set in code wins over the section whether it was
+        // registered before or after the first AddInitializationService call.
         services.Insert(0, ServiceDescriptor.Singleton<IConfigureOptions<TenantInitializationOptions>>(sp =>
-            new ConfigureNamedOptions<TenantInitializationOptions>(Microsoft.Extensions.Options.Options.DefaultName, options =>
-                sp.GetService<IConfiguration>()?.GetSection(TenantInitializationOptions.SectionName).Bind(options))));
+            new ConfigureNamedOptions<TenantInitializationOptions>(Microsoft.Extensions.Options.Options.DefaultName,
+                options => BindFromConfiguration(sp.GetService<IConfiguration>(), options))));
         services.AddHealthChecks().AddCheck<TenantInitializationHealthCheck>(TenantInitializationHealthCheck.Name,
             tags: ["ready"]);
         return services;
+    }
+
+    private static void BindFromConfiguration(IConfiguration? configuration, TenantInitializationOptions options)
+    {
+        var section = configuration?.GetSection(TenantInitializationOptions.SectionName);
+        if (section is null)
+        {
+            return;
+        }
+
+        if (section[nameof(TenantInitializationOptions.RunningBudget)] is not null)
+        {
+            options.RunningBudget = section.GetValue<TimeSpan>(nameof(TenantInitializationOptions.RunningBudget));
+        }
+
+        if (section[nameof(TenantInitializationOptions.ProgressLogInterval)] is not null)
+        {
+            options.ProgressLogInterval =
+                section.GetValue<TimeSpan>(nameof(TenantInitializationOptions.ProgressLogInterval));
+        }
     }
 }

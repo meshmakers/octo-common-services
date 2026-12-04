@@ -504,6 +504,24 @@ public class BackgroundTenantInitializationTests
         Assert.True(options.RunInBackground);
     }
 
+    [Fact]
+    public void AB10535_RunInBackground_IsNeverTakenFromConfiguration()
+    {
+        // Background mode is safe only for a host whose hosted services await the pass (review app on #155).
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["TenantInitialization:RunInBackground"] = "true",
+            ["TenantInitialization:ProgressLogInterval"] = "00:00:30"
+        });
+        builder.Services.AddInitializationService<NoOpInitialization>();
+        using var sp = builder.Services.BuildServiceProvider();
+
+        var options = sp.GetRequiredService<IOptions<TenantInitializationOptions>>().Value;
+        Assert.False(options.RunInBackground);
+        Assert.Equal(TimeSpan.FromSeconds(30), options.ProgressLogInterval);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
