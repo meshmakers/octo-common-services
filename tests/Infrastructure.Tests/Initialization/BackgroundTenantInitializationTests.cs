@@ -6,10 +6,12 @@ using Meshmakers.Octo.Runtime.Contracts.MongoDb.Repositories;
 using Meshmakers.Octo.Runtime.Contracts.Repositories.Query;
 using Meshmakers.Octo.Services.Infrastructure.Initialization;
 using Meshmakers.Octo.Services.Infrastructure.Services;
+using Meshmakers.Octo.Services.Observability;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Diagnostics.HealthChecks;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
@@ -76,10 +78,8 @@ public class BackgroundTenantInitializationTests
         configure?.Invoke(builder.Services);
 
         var app = builder.Build();
-        // Same endpoints as MapObservability (octo-common-services Observability).
-        app.MapHealthChecks("/healthz/ready",
-            new HealthCheckOptions { Predicate = healthCheck => healthCheck.Tags.Contains("ready") });
-        app.MapHealthChecks("/healthz/live", new HealthCheckOptions { Predicate = _ => false });
+        // The production endpoints (AB#10535: the readiness writer maps the not-ready marker to 503).
+        app.MapObservability();
         await app.StartAsync(TestContext.Current.CancellationToken);
         return app;
     }
@@ -197,6 +197,8 @@ public class BackgroundTenantInitializationTests
             var health = await app.Services.GetRequiredService<HealthCheckService>().CheckHealthAsync(
                 c => c.Tags.Contains("ready"), TestContext.Current.CancellationToken);
             Assert.Equal(HealthStatus.Unhealthy, health.Status);
+            // AB#10535 AC2: a failed pass is still logged at Error by the health check service.
+            Assert.Contains(collector.GetSnapshot(), IsErrorLineOfTheCheck);
         }
         finally
         {
@@ -312,7 +314,9 @@ public class BackgroundTenantInitializationTests
         Assert.Equal(TenantInitializationPhase.Running, state.Phase);
         var ready = await new TenantInitializationHealthCheck(state)
             .CheckHealthAsync(new HealthCheckContext(), TestContext.Current.CancellationToken);
-        Assert.Equal(HealthStatus.Unhealthy, ready.Status);
+        // Not ready (Degraded with the not-ready marker: 503 on /healthz/ready), never Healthy.
+        Assert.Equal(HealthStatus.Degraded, ready.Status);
+        Assert.Equal(true, ready.Data[TenantInitializationHealthCheck.NotReadyDataKey]);
     }
 
     [Fact]
@@ -392,6 +396,156 @@ public class BackgroundTenantInitializationTests
         var registration = Assert.Single(registrations);
         Assert.Contains("ready", registration.Tags);
         Assert.True(sp.GetRequiredService<IOptions<TenantInitializationOptions>>().Value.RunInBackground);
+    }
+
+    // ---- AB#10535: a running pass is not an error; ERROR only when it failed or exceeded its budget ----
+
+    private const string HealthCheckLogCategory = "Microsoft.Extensions.Diagnostics.HealthChecks.DefaultHealthCheckService";
+
+    private static bool IsLineOfTheCheck(FakeLogRecord r) =>
+        r.Category == HealthCheckLogCategory && r.Message.Contains(TenantInitializationHealthCheck.Name);
+
+    private static bool IsErrorLineOfTheCheck(FakeLogRecord r) => IsLineOfTheCheck(r) && r.Level >= LogLevel.Error;
+
+    [Fact]
+    public async Task AB10535_ARunningPass_Answers503OnReady_AndLogsNoErrorOnTheProbes()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 4, 7, 0, 46, TimeSpan.Zero));
+        var collector = new FakeLogCollector();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var app = await StartWebHostAsync(new BlockingPass(entered, release.Task), background: true,
+            services =>
+            {
+                services.AddSingleton<TimeProvider>(time);
+                services.AddLogging(l => l.AddProvider(new FakeLoggerProvider(collector)));
+            });
+        await entered.Task.WaitAsync(Wait, TestContext.Current.CancellationToken);
+
+        // Like the kubelet probing every 3 s for three minutes (the staging-1 rollout of CD 161416: 64 ERROR lines).
+        for (var probe = 0; probe < 60; probe++)
+        {
+            time.Advance(TimeSpan.FromSeconds(3));
+            var response = await GetAsync(app, "/healthz/ready");
+            Assert.Equal(HttpStatusCode.ServiceUnavailable, response.StatusCode);
+        }
+
+        var lines = collector.GetSnapshot().Where(IsLineOfTheCheck).ToList();
+        Assert.NotEmpty(lines);
+        Assert.DoesNotContain(lines, r => r.Level >= LogLevel.Error);
+        Assert.All(lines, r => Assert.Equal(LogLevel.Warning, r.Level));
+
+        release.SetResult();
+        await app.Services.GetRequiredService<TenantInitializationState>().WhenCompleted
+            .WaitAsync(Wait, TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, (await GetAsync(app, "/healthz/ready")).StatusCode);
+        await app.StopAsync(TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task AB10535_APassBeyondItsBudget_IsUnhealthy_Answers503_AndLogsError()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 4, 7, 0, 46, TimeSpan.Zero));
+        var collector = new FakeLogCollector();
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var never = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var app = await StartWebHostAsync(new BlockingPass(entered, never.Task), background: true,
+            services =>
+            {
+                services.AddSingleton<TimeProvider>(time);
+                services.AddLogging(l => l.AddProvider(new FakeLoggerProvider(collector)));
+                services.Configure<TenantInitializationOptions>(o => o.RunningBudget = TimeSpan.FromMinutes(5));
+            });
+        await entered.Task.WaitAsync(Wait, TestContext.Current.CancellationToken);
+
+        time.Advance(TimeSpan.FromMinutes(5));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await GetAsync(app, "/healthz/ready")).StatusCode);
+        Assert.DoesNotContain(collector.GetSnapshot(), IsErrorLineOfTheCheck);
+
+        time.Advance(TimeSpan.FromSeconds(1));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, (await GetAsync(app, "/healthz/ready")).StatusCode);
+        var error = Assert.Single(collector.GetSnapshot(), IsErrorLineOfTheCheck);
+        Assert.Contains("longer than its budget of 300s", error.Message);
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromMilliseconds(200));
+        await app.StopAsync(deadline.Token).WaitAsync(Wait, TestContext.Current.CancellationToken);
+    }
+
+    [Fact]
+    public async Task AB10535_ABudgetOfZero_NeverTurnsARunningPassIntoAnError()
+    {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 4, 7, 0, 46, TimeSpan.Zero));
+        var state = new TenantInitializationState();
+        state.MarkStarted(time.GetUtcNow());
+        var check = new TenantInitializationHealthCheck(state,
+            Options.Create(new TenantInitializationOptions { RunningBudget = TimeSpan.Zero }), time);
+
+        time.Advance(TimeSpan.FromHours(5));
+        var result = await check.CheckHealthAsync(new HealthCheckContext(), TestContext.Current.CancellationToken);
+
+        Assert.Equal(HealthStatus.Degraded, result.Status);
+        Assert.Equal(true, result.Data[TenantInitializationHealthCheck.NotReadyDataKey]);
+    }
+
+    [Fact]
+    public void AB10535_TheBudget_DefaultsToTenMinutes_AndIsBoundFromConfiguration()
+    {
+        Assert.Equal(TimeSpan.FromMinutes(10), new TenantInitializationOptions().RunningBudget);
+
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            { ["TenantInitialization:RunningBudget"] = "00:20:00" });
+        builder.Services.AddInitializationService<NoOpInitialization>();
+        new TestInfrastructureBuilder(builder.Services).RunTenantInitializationInBackground();
+        using var sp = builder.Services.BuildServiceProvider();
+
+        var options = sp.GetRequiredService<IOptions<TenantInitializationOptions>>().Value;
+        Assert.Equal(TimeSpan.FromMinutes(20), options.RunningBudget);
+        Assert.True(options.RunInBackground);
+    }
+
+    [Fact]
+    public void AB10535_TheNotReadyMarker_IsTheOneTheReadinessEndpointMapsTo503()
+    {
+        Assert.Equal(ReadinessHealthCheck.NotReadyDataKey, TenantInitializationHealthCheck.NotReadyDataKey);
+    }
+
+    /// <summary>A ready-tagged check with a fixed result, like the MassTransit bus check or an adapter check.</summary>
+    private sealed class FixedCheck(HealthCheckResult result) : IHealthCheck
+    {
+        public Task<HealthCheckResult> CheckHealthAsync(HealthCheckContext context,
+            CancellationToken cancellationToken = default) => Task.FromResult(result);
+    }
+
+    public static TheoryData<string, HttpStatusCode> ReadyStatusCases => new()
+    {
+        // Regression guard: a Degraded ready check WITHOUT the marker (MassTransit bus, adapter) keeps 200.
+        { "degraded", HttpStatusCode.OK },
+        { "not-ready", HttpStatusCode.ServiceUnavailable },
+        { "unhealthy", HttpStatusCode.ServiceUnavailable },
+        { "healthy", HttpStatusCode.OK }
+    };
+
+    [Theory]
+    [MemberData(nameof(ReadyStatusCases))]
+    public async Task AB10535_OnlyTheNotReadyMarker_TurnsADegradedReadyCheckInto503(string kind,
+        HttpStatusCode expected)
+    {
+        var result = kind switch
+        {
+            "degraded" => HealthCheckResult.Degraded("bus endpoint degraded"),
+            "not-ready" => ReadinessHealthCheck.NotReady("still starting"),
+            "unhealthy" => HealthCheckResult.Unhealthy("down"),
+            _ => HealthCheckResult.Healthy()
+        };
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var app = await StartWebHostAsync(new BlockingPass(entered, Task.CompletedTask), background: true,
+            services => services.AddHealthChecks().AddCheck("Other", new FixedCheck(result), tags: ["ready"]));
+        await app.Services.GetRequiredService<TenantInitializationState>().WhenCompleted
+            .WaitAsync(Wait, TestContext.Current.CancellationToken);
+
+        Assert.Equal(expected, (await GetAsync(app, "/healthz/ready")).StatusCode);
+        await app.StopAsync(TestContext.Current.CancellationToken);
     }
 
     private static async Task WaitUntilAsync(Func<bool> condition)

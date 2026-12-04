@@ -31,6 +31,8 @@
 
     <ItemGroup>
       <ProjectReference Include="..\..\src\Infrastructure\Infrastructure.csproj" />
+      <!-- AB#10535: the readiness tests map the production endpoints (MapObservability). -->
+      <ProjectReference Include="..\..\src\Observability\Observability.csproj" />
       <ProjectReference Include="..\TestAssemblyCorrectMigrations\TestAssemblyCorrectMigrations.csproj" />
     </ItemGroup>
 

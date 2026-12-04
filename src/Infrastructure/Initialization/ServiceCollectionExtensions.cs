@@ -1,4 +1,6 @@
 using Meshmakers.Octo.Services.Infrastructure.Initialization;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Options;
 
 // ReSharper disable once CheckNamespace
 namespace Microsoft.Extensions.DependencyInjection.Extensions;
@@ -27,6 +29,11 @@ public static class ServiceCollectionExtensions
 
         services.AddSingleton<TenantInitializationState>();
         services.AddOptions<TenantInitializationOptions>();
+        // Bound from the section TenantInitialization when the host has a configuration (every service host does);
+        // without one (a bare ServiceCollection) the defaults and the code-set options apply.
+        services.AddSingleton<IConfigureOptions<TenantInitializationOptions>>(sp =>
+            new ConfigureNamedOptions<TenantInitializationOptions>(Microsoft.Extensions.Options.Options.DefaultName, options =>
+                sp.GetService<IConfiguration>()?.GetSection(TenantInitializationOptions.SectionName).Bind(options)));
         services.AddHealthChecks().AddCheck<TenantInitializationHealthCheck>(TenantInitializationHealthCheck.Name,
             tags: ["ready"]);
         return services;

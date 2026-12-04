@@ -9,6 +9,8 @@ public class ResponseWriter
 {
     internal static Task WriteResponse(HttpContext context, HealthReport healthReport)
     {
+        // AB#10535: same status code as /healthz/ready for a check that is held not ready (Degraded + marker).
+        ReadinessHealthCheck.ApplyStatusCode(context, healthReport);
         context.Response.ContentType = "application/json; charset=utf-8";
 
         var options = new JsonWriterOptions { Indented = true };

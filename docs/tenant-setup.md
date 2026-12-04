@@ -158,6 +158,23 @@ the first start (System.Communication 4.20.0 -> 4.21.0: ~10 min for 34 tenants o
   new pod is ready, so a pass longer than `progressDeadlineSeconds` (600 s) still marks the helm release failed. The pod
   is no longer killed, finishes the pass and becomes ready; the service is unavailable for the duration of the pass, as
   before, but without a kill and restart loop.
+- **Log level of the readiness check (AB#10535).** `DefaultHealthCheckService` logs every check result of each
+  readiness probe: Unhealthy at Error, Degraded at Warning. A running pass is the normal start-up state, not an error:
+  within `TenantInitializationOptions.RunningBudget` the check `TenantInitialization` reports **Degraded** with the
+  data entry `octo.readiness.notReady = true` (logged at Warning). The readiness endpoint of `MapObservability`
+  (`/healthz/ready`, and `/health`) answers **503** for a Degraded result that carries this marker
+  (`ReadinessHealthCheck`, Observability); any other Degraded check (for example the MassTransit bus check, also tagged
+  `ready`) keeps 200 as before. The check is **Unhealthy** (503, logged at Error) only when the pass failed or runs
+  longer than its budget. The `Startup` check (`StartupHealthCheck`) uses the same marker while the startup task runs.
+  A service that maps its own readiness endpoint instead of `MapObservability` must use the same writer, otherwise a
+  running pass answers 200.
+
+| Option (`TenantInitializationOptions`, section `TenantInitialization`) | Default | Meaning |
+|---|---|---|
+| `RunInBackground` | `false` | set with `RunTenantInitializationInBackground()` (table above) |
+| `ProgressLogInterval` | `00:01:00` | Warning `Tenant initialization pass still running after N s` while a background pass runs |
+| `RunningBudget` | `00:10:00` | how long a running pass is not an error; beyond it the readiness check is Unhealthy and logged at Error on every probe. `00:00:00` turns it off. Environment variable `TenantInitialization__RunningBudget` |
+
 - **Monitoring.** One line per tenant and step, success and failure:
   `Tenant initialization step {Step} for tenant '{TenantId}' {Outcome} in {DurationMs} ms` - `Step` is `setup`
   (`DefaultConfigurationInitializationService`, system tenant and child tenants) or `start`
@@ -167,7 +184,8 @@ the first start (System.Communication 4.20.0 -> 4.21.0: ~10 min for 34 tenants o
   `TenantInitializationHealthCheck`, `TenantInitializationOptions`, `TenantInitializationLog`). Tests:
   `tests/Infrastructure.Tests/Initialization/BackgroundTenantInitializationTests.cs` (TestServer: live/ready during the
   pass, child failure, pass failure with exit code 1, hang with progress log, shutdown during the pass, a gated hosted
-  service, registration once).
+  service, registration once; AB#10535: no Error line while the pass runs, Error beyond the budget, only the marker
+  turns a Degraded ready check into 503) and `tests/Observability.Tests/ReadinessHealthCheckTests.cs`.
 
 ## `DistClientDto` — secrets and roles over the bus
 
