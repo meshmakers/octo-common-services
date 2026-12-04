@@ -166,14 +166,17 @@ the first start (System.Communication 4.20.0 -> 4.21.0: ~10 min for 34 tenants o
   (`ReadinessHealthCheck`, Observability); any other Degraded check (for example the MassTransit bus check, also tagged
   `ready`) keeps 200 as before. The check is **Unhealthy** (503, logged at Error) only when the pass failed or runs
   longer than its budget. The `Startup` check (`StartupHealthCheck`) uses the same marker while the startup task runs.
-  A service that maps its own readiness endpoint instead of `MapObservability` must use the same writer, otherwise a
-  running pass answers 200.
+  A service that maps its own readiness endpoint instead of `MapObservability` must set
+  `ResponseWriter = ReadinessHealthCheck.WritePlainText` (public), otherwise a running pass answers 200.
+
+All three options are bound from the configuration section `TenantInitialization` (environment variables
+`TenantInitialization__<Option>`); values set in code (`RunTenantInitializationInBackground()`) win over the section.
 
 | Option (`TenantInitializationOptions`, section `TenantInitialization`) | Default | Meaning |
 |---|---|---|
 | `RunInBackground` | `false` | set with `RunTenantInitializationInBackground()` (table above) |
 | `ProgressLogInterval` | `00:01:00` | Warning `Tenant initialization pass still running after N s` while a background pass runs |
-| `RunningBudget` | `00:10:00` | how long a running pass is not an error; beyond it the readiness check is Unhealthy and logged at Error on every probe. `00:00:00` turns it off. Environment variable `TenantInitialization__RunningBudget` |
+| `RunningBudget` | `00:10:00` | how long a running pass is not an error; beyond it the readiness check is Unhealthy and logged at Error on every probe. `00:00:00` turns it off |
 
 - **Monitoring.** One line per tenant and step, success and failure:
   `Tenant initialization step {Step} for tenant '{TenantId}' {Outcome} in {DurationMs} ms` - `Step` is `setup`

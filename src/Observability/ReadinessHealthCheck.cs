@@ -53,9 +53,10 @@ public static class ReadinessHealthCheck
 
     /// <summary>
     ///     The plain-text writer of the kubelet probes (same body as the framework's default writer: the status) with
-    ///     the status code of <see cref="ApplyStatusCode" />.
+    ///     the status code of <see cref="ApplyStatusCode" />. A service that maps its own readiness endpoint instead of
+    ///     <see cref="WebApplicationExtensions.MapObservability" /> sets it as <c>HealthCheckOptions.ResponseWriter</c>.
     /// </summary>
-    internal static Task WritePlainText(HttpContext context, HealthReport report)
+    public static Task WritePlainText(HttpContext context, HealthReport report)
     {
         ApplyStatusCode(context, report);
         context.Response.ContentType = "text/plain";

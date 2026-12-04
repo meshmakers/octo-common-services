@@ -131,9 +131,10 @@ entries are grouped by work item until a release assigns the version.
   pass runs (logged at Warning by `DefaultHealthCheckService`), and **Unhealthy** (Error) only when the pass failed or
   runs longer than the new option `TenantInitializationOptions.RunningBudget` (default 10 minutes, configuration
   `TenantInitialization:RunningBudget`, `0` turns it off; the options are now bound from the section
-  `TenantInitialization`). `StartupHealthCheck` reports the same while the startup task runs. New
+  `TenantInitialization`, all three options; code-set values win). `StartupHealthCheck` reports the same while the startup task runs. New
   `ReadinessHealthCheck` (Observability): `/healthz/ready` and `/health` of `MapObservability` answer 503 for a report
-  that holds such a marked Degraded entry, so readiness is unchanged (503 until the pass ended, AB#10297); every other
+  that holds such a marked Degraded entry (`ReadinessHealthCheck.WritePlainText` is public for hosts that map their own
+  readiness endpoint), so readiness is unchanged (503 until the pass ended, AB#10297); every other
   Degraded check keeps 200. Services that use `MapObservability` inherit it without own code. Docs:
   `docs/tenant-setup.md`, "Startup initialization and readiness".
 
