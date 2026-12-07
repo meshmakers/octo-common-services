@@ -164,7 +164,9 @@ entries are grouped by work item until a release assigns the version.
   refused token (`sub`, name, e-mail) to the log; the one warning names the policy, whether the caller is authenticated
   and its client id. The CK method audit event carries a log form (`AuditEvent.LogMessage`) that names the client
   (`CkMethodAuditRecord.CallerClientId`, additive) instead of the caller's subject, so a host that keeps the engine's
-  `LoggingAuditEventSink` never logs the `sub`; the stored event keeps the subject. Tests:
+  `LoggingAuditEventSink` never logs the `sub`; the stored event keeps the subject. The audit filter and the dispatcher
+  take that client id from the trusted principal (`TokenClientId ?? ClientId`, new optional `callerClientId` of
+  `CkMethodAuditRecord.For`) and fall back to `request.Caller.ClientId`. Tests:
   `AuthorizationMiddlewareNoClaimValueLogTests`, `CkMethodAuditRecordLogMessageTests`.
 
 - **AB#10478** — `CkMethodHandlerHeartbeatService.StopAsync` no longer throws `ObjectDisposedException` when the host

@@ -122,8 +122,9 @@ internal sealed class CkMethodDispatcher(
                 return;
             }
 
-            var subject = TrustedSubject(request, transport, cancellationToken);
-            await recorder.RecordAsync(CkMethodAuditRecord.For(request, outcome, transport, duration, subject),
+            var caller = TrustedCaller(request, transport, cancellationToken);
+            await recorder.RecordAsync(CkMethodAuditRecord.For(request, outcome, transport, duration, caller?.Subject,
+                    callerClientId: caller?.TokenClientId ?? caller?.ClientId),
                 CancellationToken.None).ConfigureAwait(false);
         }
         catch (CkMethodAuditFailedException)
@@ -138,7 +139,8 @@ internal sealed class CkMethodDispatcher(
     }
 
     /// <summary>The trusted caller like the audit filter reads it; <c>null</c> falls back to <c>request.Caller</c>.</summary>
-    private string? TrustedSubject(CkMethodRequest request, string transport, CancellationToken cancellationToken)
+    private CkMethodPrincipal? TrustedCaller(CkMethodRequest request, string transport,
+        CancellationToken cancellationToken)
     {
         try
         {
@@ -150,7 +152,7 @@ internal sealed class CkMethodDispatcher(
             // a provider sees the redacted view only, like in the pipeline (AB#6914)
             var view = CkMethodRequestRedaction.CreateView(request,
                 sensitivity.GetSensitiveParameters(request.TenantId, request.CkTypeId, request.MethodId));
-            return provider.GetPrincipal(new CkMethodInvocationContext(transport, view, cancellationToken))?.Subject;
+            return provider.GetPrincipal(new CkMethodInvocationContext(transport, view, cancellationToken));
         }
         catch (Exception e)
         {

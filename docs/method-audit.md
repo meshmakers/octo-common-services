@@ -30,6 +30,7 @@ await recorder.RecordAsync(new CkMethodAuditRecord
     Transport = CkMethodAuditRecord.GatewayTransport,   // "gateway": refused before the pipeline
     Outcome = CkMethodErrorCodes.MethodTargetNotFound,  // an error code, or CkMethodAuditOutcomes.*
     CallerSubject = principal.Subject,
+    CallerClientId = RtLoggableCaller.ClientIdFrom(user),  // the token's client_id; the log form names it
     Duration = stopwatch.Elapsed,
 }, ct);
 ```
@@ -77,8 +78,12 @@ still counts the call.
 
 Level: `Information` for success and accepted, `Error` for `METHOD_HANDLER_FAILED`, `METHOD_TIMEOUT` and `METHOD_OUTCOME_UNKNOWN`,
 `Warning` for everything else (refusals, business errors, cancellation). Text values are cut at 256 characters and control
-characters are replaced, so a caller-supplied name cannot forge log lines. The readable message names method, caller, transport,
-outcome and duration.
+characters are replaced, so a caller-supplied name cannot forge log lines. The readable message (`AuditEvent.Message`, stored
+in the tenant's event log) names method, caller, transport, outcome and duration. The service log line uses the event's log form
+(`AuditEvent.LogMessage`, written by `LoggingAuditEventSink`): it names the caller only by its client id (`CallerClientId`,
+sanitized with `RtLoggableCaller.ClientName`, `none` when unknown), never the subject. `For(...)` and the filter take the client
+id from the trusted principal (`TokenClientId ?? ClientId`) and fall back to `request.Caller.ClientId`, which only comes with the
+message; a producer that builds the record itself sets `CallerClientId`, otherwise its lines say `client 'none'`.
 
 ## What it never contains
 

@@ -167,8 +167,20 @@ public sealed record CkMethodAuditRecord
     }
 
     /// <summary>Builds the record of a call with a given outcome (an exception, a cancellation, a refusal).</summary>
+    /// <param name="request">The request (the redacted view is fine; nothing of the parameters is read).</param>
+    /// <param name="outcome">Outcome: an error code or one of <see cref="CkMethodAuditOutcomes" />.</param>
+    /// <param name="transport">Transport name.</param>
+    /// <param name="duration">Duration.</param>
+    /// <param name="callerSubject">The trusted caller; falls back to <c>request.Caller</c>.</param>
+    /// <param name="replayOf">First invocation id when the call was a replay.</param>
+    /// <param name="handlerInstanceId">The handler instance that answered, if any.</param>
+    /// <param name="callerClientId">
+    ///     The trusted caller's client id (the token's <c>client_id</c>); named by the log form of the event. Falls back to
+    ///     <c>request.Caller</c>, which is informational only and comes with the message.
+    /// </param>
     public static CkMethodAuditRecord For(CkMethodRequest request, string outcome, string transport, TimeSpan duration,
-        string? callerSubject = null, Guid? replayOf = null, string? handlerInstanceId = null)
+        string? callerSubject = null, Guid? replayOf = null, string? handlerInstanceId = null,
+        string? callerClientId = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         return new CkMethodAuditRecord
@@ -182,7 +194,7 @@ public sealed record CkMethodAuditRecord
             Outcome = outcome,
             CallerSubject = callerSubject ?? request.Caller?.SubjectId ?? request.Caller?.ClientId,
             CallerName = request.Caller?.Name,
-            CallerClientId = request.Caller?.ClientId,
+            CallerClientId = callerClientId ?? request.Caller?.ClientId,
             HandlerInstanceId = handlerInstanceId,
             Duration = duration,
             ReplayOf = replayOf,

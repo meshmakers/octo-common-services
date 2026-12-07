@@ -1,3 +1,4 @@
+using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Methods;
 using Meshmakers.Octo.Runtime.Contracts.AuditTrails;
 using Meshmakers.Octo.Services.Methods.Audit;
 using Xunit;
@@ -42,6 +43,37 @@ public class CkMethodAuditRecordLogMessageTests
         var auditEvent = Record(null).ToAuditEvent();
 
         Assert.Contains("client 'none'", auditEvent.LogMessage);
+        Assert.DoesNotContain(Subject, auditEvent.LogMessage);
+    }
+
+    [Fact]
+    public void For_TakesTheClientOfTheRequestCaller_WhenNoTrustedClientIsGiven()
+    {
+        var request = TestData.Request(DateTime.UtcNow.AddMinutes(1)) with
+        {
+            Caller = new CkMethodCaller { SubjectId = Subject, ClientId = "octo-studio" }
+        };
+
+        var auditEvent = CkMethodAuditRecord.For(request, CkMethodAuditOutcomes.Success, "gateway",
+            TimeSpan.FromMilliseconds(3)).ToAuditEvent();
+
+        Assert.Contains("client 'octo-studio'", auditEvent.LogMessage);
+        Assert.DoesNotContain(Subject, auditEvent.LogMessage);
+    }
+
+    [Fact]
+    public void For_PrefersTheTrustedClient_OverTheClientTheMessageClaims()
+    {
+        var request = TestData.Request(DateTime.UtcNow.AddMinutes(1)) with
+        {
+            Caller = new CkMethodCaller { SubjectId = Subject, ClientId = "forged-client" }
+        };
+
+        var auditEvent = CkMethodAuditRecord.For(request, CkMethodAuditOutcomes.Success, "bus",
+            TimeSpan.FromMilliseconds(3), callerSubject: Subject, callerClientId: "octo-cli").ToAuditEvent();
+
+        Assert.Contains("client 'octo-cli'", auditEvent.LogMessage);
+        Assert.DoesNotContain("forged-client", auditEvent.LogMessage);
         Assert.DoesNotContain(Subject, auditEvent.LogMessage);
     }
 }

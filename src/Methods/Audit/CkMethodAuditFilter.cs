@@ -39,7 +39,7 @@ public sealed class CkMethodAuditFilter(
 
         var request = context.Request;
         var started = _time.GetTimestamp();
-        var subject = SafeSubject(context);
+        var caller = SafeCaller(context);
         CkMethodResponse response;
         try
         {
@@ -47,7 +47,7 @@ public sealed class CkMethodAuditFilter(
         }
         catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)
         {
-            await RecordOrFailAsync(context, subject, started, CkMethodAuditOutcomes.CallerCancelled, null)
+            await RecordOrFailAsync(context, caller, started, CkMethodAuditOutcomes.CallerCancelled, null)
                 .ConfigureAwait(false);
             throw;
         }
@@ -57,21 +57,22 @@ public sealed class CkMethodAuditFilter(
             var outcome = CkMethodWriteOutcome.IsUnknown(e)
                 ? CkMethodErrorCodes.MethodOutcomeUnknown
                 : CkMethodErrorCodes.MethodHandlerFailed;
-            await RecordOrFailAsync(context, subject, started, outcome, null).ConfigureAwait(false);
+            await RecordOrFailAsync(context, caller, started, outcome, null).ConfigureAwait(false);
             throw;
         }
 
-        var replacement = await RecordOrFailAsync(context, subject, started, CkMethodAuditRecord.OutcomeOf(response),
+        var replacement = await RecordOrFailAsync(context, caller, started, CkMethodAuditRecord.OutcomeOf(response),
             response).ConfigureAwait(false);
         return replacement ?? response;
     }
 
-    private async Task<CkMethodResponse?> RecordOrFailAsync(CkMethodInvocationContext context, string? subject,
+    private async Task<CkMethodResponse?> RecordOrFailAsync(CkMethodInvocationContext context, CkMethodPrincipal? caller,
         long started, string outcome, CkMethodResponse? response)
     {
         var request = context.Request;
-        var record = CkMethodAuditRecord.For(request, outcome, context.Transport, _time.GetElapsedTime(started), subject,
-            context.Facts.ReplayOf, response?.HandlerInstanceId);
+        var record = CkMethodAuditRecord.For(request, outcome, context.Transport, _time.GetElapsedTime(started),
+            caller?.Subject, context.Facts.ReplayOf, response?.HandlerInstanceId,
+            caller?.TokenClientId ?? caller?.ClientId);
         try
         {
             // the caller may have given up; the event is written anyway
@@ -113,11 +114,11 @@ public sealed class CkMethodAuditFilter(
                 (CkMethodErrorParameters.MethodId, request.MethodId)));
     }
 
-    private string? SafeSubject(CkMethodInvocationContext context)
+    private CkMethodPrincipal? SafeCaller(CkMethodInvocationContext context)
     {
         try
         {
-            return principalProvider.GetPrincipal(context)?.Subject;
+            return principalProvider.GetPrincipal(context);
         }
         catch (Exception e)
         {
