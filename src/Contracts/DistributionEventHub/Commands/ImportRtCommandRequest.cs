@@ -59,4 +59,13 @@ public record ImportRtCommandRequest : CommandBaseRequest
     ///     roles. An older consumer ignores the field.
     /// </summary>
     public IReadOnlyList<string>? InitiatedByRoleNames { get; init; }
+
+    /// <summary>
+    ///     The OAuth client the caller's token was issued to (its <c>client_id</c> claim), taken by the producer
+    ///     from the caller's token, as the export requests carry it (<c>InitiatedByClientId</c>). The consumer passes it to
+    ///     the engine (<see cref="RtImportCallerContext.ClientId" />), whose service log lines name the caller by it, never
+    ///     by the subject. Grants nothing. Optional and additive on the wire: a message of an older producer carries none
+    ///     (null), and the lines then name the client <c>none</c>. An older consumer ignores the field.
+    /// </summary>
+    public string? InitiatedByClientId { get; init; }
 }
