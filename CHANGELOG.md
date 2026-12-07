@@ -7,6 +7,12 @@ entries are grouped by work item until a release assigns the version.
 
 ### Added
 
+- **AB#10592** — `ImportRtCommandRequest.InitiatedByClientId` (optional, `string?`): the `client_id` of the caller's token,
+  as the export requests already carry it. The bot passes it to the engine (`RtImportCallerContext.ClientId`), so the
+  RT import's write-guard log lines name the client, never the subject. Additive on the wire: a message of an older
+  producer carries none (the lines name the client `none`), an older consumer ignores the field. Merge order: engine
+  first, then this package, then the bot and asset repository.
+
 - **AB#10393** — `DeprecatedCallClientId` (public, `Meshmakers.Octo.Services.RestDeprecation`): the `client_id` label
   rules of `octo.rest.deprecated.calls` (validated token claim, `anonymous`, `octo-pipeline-sa-*` → `octo-pipeline-sa`,
   longer than 200 characters or after 1000 distinct ids → `other`) as one public method `Label(ClaimsPrincipal?)`, so the asset

@@ -10,7 +10,8 @@ namespace Notifications.Tests;
 /// <summary>
 ///     Pins the wire contract of <see cref="ImportRtCommandRequest" /> for the optional, additive
 ///     <see cref="ImportRtCommandRequest.InitiatedBySubjectId" /> (AB#6392): the initiating caller travels with the
-///     message, and a message of an older producer (no such field) still deserializes, with a null caller.
+///     message, and a message of an older producer (no such field) still deserializes, with a null caller. The same holds
+///     for the later additive members (principal kind, roles, AB#10592 client id).
 /// </summary>
 public class ImportRtCommandRequestWireContractTests
 {
@@ -50,6 +51,23 @@ public class ImportRtCommandRequestWireContractTests
         Assert.Equal(RtPrincipalKind.Unknown, back.InitiatedByPrincipalKind);
         // AB#10108: no roles on an older message read as null (the engine then fails closed on protected types)
         Assert.Null(back.InitiatedByRoleNames);
+        // AB#10592: no client id on an older message reads as null (the import's log lines name the client 'none')
+        Assert.Null(back.InitiatedByClientId);
+    }
+
+    [Fact]
+    public void InitiatedByClientId_RoundTrips()
+    {
+        var request = new ImportRtCommandRequest("tenant-1", ImportStrategy.Upsert, "cache-key")
+        {
+            InitiatedBySubjectId = "user-sub-1", InitiatedByClientId = "ci-deploy"
+        };
+
+        var back = JsonSerializer.Deserialize<ImportRtCommandRequest>(JsonSerializer.Serialize(request, Options),
+            Options);
+
+        Assert.Equal("ci-deploy", back!.InitiatedByClientId);
+        Assert.Equal("user-sub-1", back.InitiatedBySubjectId);
     }
 
     [Fact]
@@ -101,7 +119,8 @@ public class ImportRtCommandRequestWireContractTests
         {
             InitiatedBySubjectId = "user-sub-1",
             InitiatedByPrincipalKind = RtPrincipalKind.Client,
-            InitiatedByRoleNames = ["NoteOwner"]
+            InitiatedByRoleNames = ["NoteOwner"],
+            InitiatedByClientId = "ci-deploy"
         };
         var json = JsonSerializer.Serialize(request, Options);
 
