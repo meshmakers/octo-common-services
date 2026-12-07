@@ -169,7 +169,7 @@ adds it, with the **opposite default**:
 | Mode | Behaviour |
 |---|---|
 | `Enforce` (**default**, and the enum's zero value) | A user token may address only its own `tenant_id`. Everything else → **403**, including a user token with no `tenant_id` at all (fail closed). |
-| `LogOnly` | Request outcomes identical to a host whose gate never ran (except a route tenant that does not exist, see [below](#a-route-tenant-that-does-not-exist)), but every access an enforcing run would refuse is logged as a warning naming the **subject, the client id and both tenants**. |
+| `LogOnly` | Request outcomes identical to a host whose gate never ran (except a route tenant that does not exist, see [below](#a-route-tenant-that-does-not-exist)), but every access an enforcing run would refuse is logged as a warning naming the **client id and both tenants** (never the `sub`). |
 
 The default is deliberately the strict one: `Enforce` means the option cannot weaken a host where the
 check is genuinely live (mcp, ai-services), and a host that forgets to opt down arrives closed. There
@@ -306,7 +306,7 @@ Mechanics, and why each was chosen:
 - **No global on/off switch, on purpose.** Its scope is the set of marked endpoints, decided in code.
   A flag could only either break exactly those endpoints or — the dangerous direction — be widened
   into the blanket rule this deliberately is not.
-- **Every grant is logged at `Information`**, naming subject, client id, both tenants and the
+- **Every grant is logged at `Information`**, naming the client id (never the `sub`), both tenants and the
   endpoint. The rule widens access and denies nothing new, so a `LogOnly` stage would observe
   nothing; the grant log is the equivalent record of who actually uses it. It is evaluated **before**
   the `UserTokenEnforcement` branch so that a granted access never appears in the user-token `LogOnly`

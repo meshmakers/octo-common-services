@@ -1,3 +1,5 @@
+using System.Security.Claims;
+using Meshmakers.Octo.Runtime.Contracts;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authorization;
 using NLog;
@@ -38,11 +40,7 @@ internal class AuthorizationMiddleware
 
         if (!authorizationResult.Succeeded)
         {
-            Logger.Warn("User autorization failed.");
-            foreach (var userClaim in httpContext.User.Claims)
-            {
-                Logger.Warn($"{userClaim.Type}={userClaim.Value}");
-            }
+            Logger.Warn(DescribeFailure(httpContext.User, _policyName));
 
             if (httpContext.User.Identity != null && httpContext.User.Identity.IsAuthenticated)
             {
@@ -59,5 +57,18 @@ internal class AuthorizationMiddleware
         }
 
         await _next(httpContext);
+    }
+
+    /// <summary>
+    ///     The warning of a failed policy check: the policy, whether the caller is authenticated and the OAuth client of
+    ///     its token (<see cref="RtLoggableCaller" />). Never a claim value: the token's <c>sub</c>, name or e-mail would
+    ///     reach the service log.
+    /// </summary>
+    internal static string DescribeFailure(ClaimsPrincipal user, string policyName)
+    {
+        var authenticated = user.Identity?.IsAuthenticated == true;
+        var client = RtLoggableCaller.ClientName(RtLoggableCaller.ClientIdFrom(user));
+        return $"Authorization failed for policy '{RtLoggableCaller.Name(policyName)}': " +
+               $"authenticated={authenticated}, client '{client}'.";
     }
 }

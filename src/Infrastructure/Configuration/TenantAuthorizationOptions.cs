@@ -97,8 +97,8 @@ public enum UserTokenTenantEnforcementMode
 
     /// <summary>
     ///     Migration mode. Request outcomes are identical to a host whose gate never ran, but every
-    ///     access an enforcing run would refuse is logged as a warning naming the subject, the
-    ///     client id, the token tenant and the route tenant. That log is the consumer inventory an
+    ///     access an enforcing run would refuse is logged as a warning naming the client id
+    ///     (never the <c>sub</c>), the token tenant and the route tenant. That log is the consumer inventory an
     ///     operator needs before switching an environment to <see cref="Enforce" />.
     /// </summary>
     /// <remarks>

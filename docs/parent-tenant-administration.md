@@ -30,7 +30,7 @@ P token from before P was recreated is refused on this path as on the own-tenant
 and the bus host (`ICkMethodCallerTokenValidator.ValidateForMethodAsync`, called by the handler host through the
 `ValidateAsync(CkMethodRequest)` extension; the default interface implementation has **no** parent rule, so another implementation
 stays on the exact match). The synchronous `CkMethodCallerTenantCheck.IsRefused` and `ValidateAsync(token, tenant)` without a
-method keep the exact match. Every grant is logged at Information with subject, client, token tenant, call tenant, method id and the
+method keep the exact match. Every grant is logged at Information with client (never the `sub`), token tenant, call tenant, method id and the
 place of the check; never the token or the parameters. Operation records of these methods are readable by the parent through
 the asset repository's `runtime.operations` (records of the closed list only); `CkMethodOperationQuery.MethodIds` restricts a
 store query to a method set (an empty set matches nothing).

@@ -78,8 +78,8 @@ Gerald, 2026-11-16) the metrics and the logs show no refusal `Enforce` would mak
 
 ### Log lines (exact text, from the code)
 
-All are `Warning`. The S2 lines name client, tenant, outcome and transport; the S1 lines name subject, client and both
-tenants. None names the token or the `tenant_gen` value. The S2 lines are rate-limited to one per minute per transport,
+All are `Warning`. The S2 lines name client, tenant, outcome and transport; the S1 lines name client and both
+tenants, never the `sub`. None names the token or the `tenant_gen` value. The S2 lines are rate-limited to one per minute per transport,
 client, outcome and decision. Only `missing` and `mismatch` are logged: `lookup_failed` is counted but never logged, so
 gate (b)3 is checked through the metric only.
 

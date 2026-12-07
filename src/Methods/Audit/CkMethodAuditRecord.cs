@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text;
+using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.AuditTrails;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Methods;
 
@@ -117,6 +118,12 @@ public sealed record CkMethodAuditRecord
     /// <summary>Display name of the caller.</summary>
     public string? CallerName { get; init; }
 
+    /// <summary>
+    ///     OAuth client id of the caller's token. The service log line of the event names the caller by it, never by
+    ///     <see cref="CallerSubject" /> (which can be a user's <c>sub</c>); not part of the stored metadata.
+    /// </summary>
+    public string? CallerClientId { get; init; }
+
     /// <summary>The handler instance that answered.</summary>
     public string? HandlerInstanceId { get; init; }
 
@@ -175,6 +182,7 @@ public sealed record CkMethodAuditRecord
             Outcome = outcome,
             CallerSubject = callerSubject ?? request.Caller?.SubjectId ?? request.Caller?.ClientId,
             CallerName = request.Caller?.Name,
+            CallerClientId = request.Caller?.ClientId,
             HandlerInstanceId = handlerInstanceId,
             Duration = duration,
             ReplayOf = replayOf,
@@ -202,10 +210,17 @@ public sealed record CkMethodAuditRecord
             metadata[CkMethodAuditEvent.Keys.TokenKind] = tokenKind;
         }
 
-        var message = string.Create(CultureInfo.InvariantCulture,
-            $"CK method {Clean(MethodId)} invoked by {Clean(CallerSubject) ?? "unknown caller"} " +
+        var tail = string.Create(CultureInfo.InvariantCulture,
             $"via {Clean(Transport)}: {Clean(Outcome)}{(ReplayOf is null ? string.Empty : " (replay)")} in {(long)Duration.TotalMilliseconds} ms");
-        return new AuditEvent(TenantId, LevelOf(Outcome), CkMethodAuditEvent.Category, message) { Metadata = metadata };
+        var message = $"CK method {Clean(MethodId)} invoked by {Clean(CallerSubject) ?? "unknown caller"} {tail}";
+        // The service log line (LoggingAuditEventSink) names the client, never the subject; the stored event keeps it.
+        var logMessage =
+            $"CK method {RtLoggableCaller.Name(MethodId)} invoked by client '{RtLoggableCaller.ClientName(CallerClientId)}' {tail}";
+        return new AuditEvent(TenantId, LevelOf(Outcome), CkMethodAuditEvent.Category, message)
+        {
+            Metadata = metadata,
+            LogMessage = logMessage
+        };
     }
 
     private static AuditEventLevel LevelOf(string outcome) => outcome switch

@@ -1,0 +1,47 @@
+using Meshmakers.Octo.Runtime.Contracts.AuditTrails;
+using Meshmakers.Octo.Services.Methods.Audit;
+using Xunit;
+
+namespace Meshmakers.Octo.Services.Methods.Tests.Audit;
+
+/// <summary>
+///     The CK method audit event keeps the caller's subject for the stored record, but its service log form
+///     (<see cref="AuditEvent.LogMessage" />, written by <c>LoggingAuditEventSink</c>) names only the client.
+/// </summary>
+public class CkMethodAuditRecordLogMessageTests
+{
+    private const string Subject = "65a0000000000000000000aa";
+
+    private static CkMethodAuditRecord Record(string? clientId) => new()
+    {
+        TenantId = "meshtest",
+        InvocationId = Guid.NewGuid(),
+        MethodId = "System.Communication/Workload-1.Deploy",
+        Transport = "gateway",
+        Outcome = CkMethodAuditOutcomes.Success,
+        CallerSubject = Subject,
+        CallerClientId = clientId,
+        Duration = TimeSpan.FromMilliseconds(7),
+    };
+
+    [Fact]
+    public void UserCaller_LogMessageNamesTheClient_StoredMessageKeepsTheSubject()
+    {
+        var auditEvent = Record("octo-studio").ToAuditEvent();
+
+        Assert.NotNull(auditEvent.LogMessage);
+        Assert.Contains("client 'octo-studio'", auditEvent.LogMessage);
+        Assert.DoesNotContain(Subject, auditEvent.LogMessage);
+        Assert.Contains(Subject, auditEvent.Message);
+        Assert.Equal(Subject, auditEvent.Metadata![CkMethodAuditEvent.Keys.CallerSubject]);
+    }
+
+    [Fact]
+    public void CallerWithoutClientId_LogMessageSaysNone_NeverTheSubject()
+    {
+        var auditEvent = Record(null).ToAuditEvent();
+
+        Assert.Contains("client 'none'", auditEvent.LogMessage);
+        Assert.DoesNotContain(Subject, auditEvent.LogMessage);
+    }
+}

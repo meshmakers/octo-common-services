@@ -148,6 +148,9 @@ internal sealed class RecordingLogger<T> : Microsoft.Extensions.Logging.ILogger<
 {
     public List<string> Warnings { get; } = [];
 
+    /// <summary>Every rendered line at any level.</summary>
+    public List<string> All { get; } = [];
+
     public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
     public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel logLevel) => true;
@@ -155,6 +158,11 @@ internal sealed class RecordingLogger<T> : Microsoft.Extensions.Logging.ILogger<
     public void Log<TState>(Microsoft.Extensions.Logging.LogLevel logLevel, Microsoft.Extensions.Logging.EventId eventId,
         TState state, Exception? exception, Func<TState, Exception?, string> formatter)
     {
+        lock (All)
+        {
+            All.Add(formatter(state, exception));
+        }
+
         if (logLevel == Microsoft.Extensions.Logging.LogLevel.Warning)
         {
             lock (Warnings)

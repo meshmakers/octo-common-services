@@ -158,8 +158,14 @@ entries are grouped by work item until a release assigns the version.
   caller's subject (`sub`) any more. The user-token lines (inventory, denial, parent-tenant administration grant), the
   service-token lines and the unknown-tenant line name the caller by its client id through the engine's
   `RtLoggableCaller` (exactly the `client_id` claim, sanitized, `none` when missing). The decisions and the metrics are
-  unchanged. Tests: `TenantAuthorizationMiddlewareTests` (`NoSubjectLogged_*`, user and client-credentials tokens) and
-  `CkParentTenantAdministrationTests`.
+  unchanged. Tests: `TenantAuthorizationMiddlewareTests` (`NoSubjectLogged_*`, user and client-credentials tokens,
+  allow-listed client), `TenantAuthorizationMiddlewareTenantNotFoundTests` and `CkParentTenantAdministrationTests`.
+- AB#10636 Fix (security): `AuthorizationMiddleware` (`UseAuthorization(policyName)`) no longer writes every claim of a
+  refused token (`sub`, name, e-mail) to the log; the one warning names the policy, whether the caller is authenticated
+  and its client id. The CK method audit event carries a log form (`AuditEvent.LogMessage`) that names the client
+  (`CkMethodAuditRecord.CallerClientId`, additive) instead of the caller's subject, so a host that keeps the engine's
+  `LoggingAuditEventSink` never logs the `sub`; the stored event keeps the subject. Tests:
+  `AuthorizationMiddlewareNoClaimValueLogTests`, `CkMethodAuditRecordLogMessageTests`.
 
 - **AB#10478** — `CkMethodHandlerHeartbeatService.StopAsync` no longer throws `ObjectDisposedException` when the host
   disposed the service first (a test host torn down from two sides, more often under load): `DisposeAsync` now only

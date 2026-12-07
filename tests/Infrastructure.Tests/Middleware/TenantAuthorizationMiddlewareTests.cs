@@ -782,8 +782,6 @@ public class TenantAuthorizationMiddlewareTests
         });
     }
 
-    private static IEnumerable<Claim> ServiceTokenWithSubject(string clientId, string? tenantId) =>
-        ServiceToken(clientId, tenantId).Append(new Claim("sub", LoggedSubject));
 
     [Fact]
     public void NoSubjectLogged_UserToken_DeniedWhenEnforcing()
@@ -842,7 +840,9 @@ public class TenantAuthorizationMiddlewareTests
     [InlineData(ServiceTokenTenantEnforcementMode.LogOnly)]
     public void NoSubjectLogged_ClientCredentialsToken_ForeignTenant(ServiceTokenTenantEnforcementMode mode)
     {
-        var context = CreateContext(ServiceTokenWithSubject("billing-service", ForeignTenant));
+        // A client-credentials token has no sub: it takes the service-token path (a token with a sub would be judged
+        // as a user token and test the user path again).
+        var context = CreateContext(ServiceToken("billing-service", ForeignTenant));
 
         var (_, _, logger) = Invoke(context, new TenantAuthorizationOptions { ServiceTokenEnforcement = mode });
 
@@ -854,7 +854,7 @@ public class TenantAuthorizationMiddlewareTests
     [InlineData(ServiceTokenTenantEnforcementMode.LogOnly)]
     public void NoSubjectLogged_ClientCredentialsToken_WithoutTenantClaim(ServiceTokenTenantEnforcementMode mode)
     {
-        var context = CreateContext(ServiceTokenWithSubject("billing-service", null));
+        var context = CreateContext(ServiceToken("billing-service", null));
 
         var (_, _, logger) = Invoke(context, new TenantAuthorizationOptions { ServiceTokenEnforcement = mode });
 
@@ -862,9 +862,24 @@ public class TenantAuthorizationMiddlewareTests
     }
 
     [Fact]
+    public void NoSubjectLogged_AllowListedClientCredentialsToken_NamesTheClient()
+    {
+        var context = CreateContext(ServiceToken("octo-mesh-adapter", ForeignTenant));
+
+        var (nextCalled, _, logger) = Invoke(context, new TenantAuthorizationOptions
+        {
+            ServiceTokenEnforcement = ServiceTokenTenantEnforcementMode.Enforce,
+            CrossTenantServiceClientIds = { "octo-mesh-adapter" }
+        });
+
+        Assert.True(nextCalled);
+        AssertNoSubjectLogged(logger, "octo-mesh-adapter");
+    }
+
+    [Fact]
     public void NoSubjectLogged_ClientCredentialsToken_HostileClientIdIsNamedNone()
     {
-        var context = CreateContext(ServiceTokenWithSubject("evil'client\nforged line", ForeignTenant));
+        var context = CreateContext(ServiceToken("evil'client\nforged line", ForeignTenant));
 
         var (_, _, logger) = Invoke(context, new TenantAuthorizationOptions
         {

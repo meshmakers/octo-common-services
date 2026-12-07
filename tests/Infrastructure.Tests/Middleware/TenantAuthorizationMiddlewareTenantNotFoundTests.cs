@@ -113,6 +113,20 @@ public class TenantAuthorizationMiddlewareTenantNotFoundTests
     }
 
     [Fact]
+    public async Task Unknown_tenant_log_lines_name_the_client_never_the_subject()
+    {
+        // AB#10636: the user token carries a sub; no line about the unknown tenant names it.
+        var context = CreateContext(UserToken(ForeignTenant));
+
+        await InvokeAsync(context, TenantException.TenantDoesNotExist(RouteTenant),
+            new TenantAuthorizationOptions { UserTokenEnforcement = UserTokenTenantEnforcementMode.LogOnly });
+
+        Assert.NotEmpty(_logger.All);
+        Assert.All(_logger.All, line => Assert.DoesNotContain("6600000000000000000000ff", line, StringComparison.Ordinal));
+        Assert.Contains(_logger.All, line => line.Contains("octo-data-refinery-studio", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task Own_tenant_user_token_on_a_deleted_tenant_gets_404_with_a_message()
     {
         var context = CreateContext(UserToken(RouteTenant));
