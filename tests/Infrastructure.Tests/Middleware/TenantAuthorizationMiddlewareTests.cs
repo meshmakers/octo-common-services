@@ -764,6 +764,117 @@ public class TenantAuthorizationMiddlewareTests
             : null;
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // AB#10636 — no log line of the middleware names the caller's subject (sub), for a user token and
+    // for a client-credentials token (which may carry a sub of its own). One test per decision that logs.
+    // ---------------------------------------------------------------------------------------------
+
+    private const string LoggedSubject = "6600000000000000000000ff";
+
+    private static void AssertNoSubjectLogged(RecordingLogger logger, string expectedClient)
+    {
+        Assert.NotEmpty(logger.All);
+        Assert.All(logger.All, line =>
+        {
+            Assert.DoesNotContain(LoggedSubject, line, StringComparison.Ordinal);
+            Assert.DoesNotContain("subject", line, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains($"client '{expectedClient}'", line, StringComparison.Ordinal);
+        });
+    }
+
+    private static IEnumerable<Claim> ServiceTokenWithSubject(string clientId, string? tenantId) =>
+        ServiceToken(clientId, tenantId).Append(new Claim("sub", LoggedSubject));
+
+    [Fact]
+    public void NoSubjectLogged_UserToken_DeniedWhenEnforcing()
+    {
+        var context = CreateContext(UserToken(ForeignTenant, "octo-studio"));
+
+        var (_, _, logger) = Invoke(context, new TenantAuthorizationOptions
+        {
+            UserTokenEnforcement = UserTokenTenantEnforcementMode.Enforce
+        });
+
+        AssertNoSubjectLogged(logger, "octo-studio");
+    }
+
+    [Fact]
+    public void NoSubjectLogged_UserToken_InventoryWhenLogOnly()
+    {
+        var context = CreateContext(UserToken(ForeignTenant, "octo-studio"));
+
+        var (_, _, logger) = Invoke(context, new TenantAuthorizationOptions
+        {
+            UserTokenEnforcement = UserTokenTenantEnforcementMode.LogOnly
+        });
+
+        AssertNoSubjectLogged(logger, "octo-studio");
+    }
+
+    [Fact]
+    public void NoSubjectLogged_UserToken_ParentAdministrationGrant()
+    {
+        var reader = new CountingHierarchyReader(ParentTenant, RouteTenant);
+        var context = CreateContext(UserToken(ParentTenant, "octo-cli"),
+            parentTenantAdministrationEndpoint: true, hierarchyReader: reader);
+
+        var (nextCalled, _, logger) = Invoke(context);
+
+        Assert.True(nextCalled);
+        AssertNoSubjectLogged(logger, "octo-cli");
+    }
+
+    [Fact]
+    public void NoSubjectLogged_UserTokenWithoutClientId_NamesClientNone()
+    {
+        var context = CreateContext(UserToken(ForeignTenant));
+
+        var (_, _, logger) = Invoke(context, new TenantAuthorizationOptions
+        {
+            UserTokenEnforcement = UserTokenTenantEnforcementMode.LogOnly
+        });
+
+        AssertNoSubjectLogged(logger, "none");
+    }
+
+    [Theory]
+    [InlineData(ServiceTokenTenantEnforcementMode.Enforce)]
+    [InlineData(ServiceTokenTenantEnforcementMode.LogOnly)]
+    public void NoSubjectLogged_ClientCredentialsToken_ForeignTenant(ServiceTokenTenantEnforcementMode mode)
+    {
+        var context = CreateContext(ServiceTokenWithSubject("billing-service", ForeignTenant));
+
+        var (_, _, logger) = Invoke(context, new TenantAuthorizationOptions { ServiceTokenEnforcement = mode });
+
+        AssertNoSubjectLogged(logger, "billing-service");
+    }
+
+    [Theory]
+    [InlineData(ServiceTokenTenantEnforcementMode.Enforce)]
+    [InlineData(ServiceTokenTenantEnforcementMode.LogOnly)]
+    public void NoSubjectLogged_ClientCredentialsToken_WithoutTenantClaim(ServiceTokenTenantEnforcementMode mode)
+    {
+        var context = CreateContext(ServiceTokenWithSubject("billing-service", null));
+
+        var (_, _, logger) = Invoke(context, new TenantAuthorizationOptions { ServiceTokenEnforcement = mode });
+
+        AssertNoSubjectLogged(logger, "billing-service");
+    }
+
+    [Fact]
+    public void NoSubjectLogged_ClientCredentialsToken_HostileClientIdIsNamedNone()
+    {
+        var context = CreateContext(ServiceTokenWithSubject("evil'client\nforged line", ForeignTenant));
+
+        var (_, _, logger) = Invoke(context, new TenantAuthorizationOptions
+        {
+            ServiceTokenEnforcement = ServiceTokenTenantEnforcementMode.LogOnly
+        });
+
+        AssertNoSubjectLogged(logger, "none");
+        Assert.DoesNotContain(logger.All, line => line.Contains("evil", StringComparison.Ordinal));
+    }
+
     /// <summary>
     ///     Minimal logger that records the rendered message of every warning, so the tests can assert
     ///     that the audit line actually names the client and both tenants. Information is recorded
@@ -776,6 +887,9 @@ public class TenantAuthorizationMiddlewareTests
 
         public List<string> Informations { get; } = [];
 
+        /// <summary>Every rendered line at any level (AB#10636: Debug lines must not name the subject either).</summary>
+        public List<string> All { get; } = [];
+
         public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
 
         public bool IsEnabled(LogLevel logLevel) => true;
@@ -783,6 +897,7 @@ public class TenantAuthorizationMiddlewareTests
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
             Func<TState, Exception?, string> formatter)
         {
+            All.Add(formatter(state, exception));
             if (logLevel >= LogLevel.Warning)
             {
                 Warnings.Add(formatter(state, exception));

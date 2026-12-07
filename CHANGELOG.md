@@ -154,6 +154,13 @@ entries are grouped by work item until a release assigns the version.
 
 ### Fixed
 
+- AB#10636 Fix (security): no log line of `TenantAuthorizationMiddleware` and `CkMethodCallerTenantRule` names the
+  caller's subject (`sub`) any more. The user-token lines (inventory, denial, parent-tenant administration grant), the
+  service-token lines and the unknown-tenant line name the caller by its client id through the engine's
+  `RtLoggableCaller` (exactly the `client_id` claim, sanitized, `none` when missing). The decisions and the metrics are
+  unchanged. Tests: `TenantAuthorizationMiddlewareTests` (`NoSubjectLogged_*`, user and client-credentials tokens) and
+  `CkParentTenantAdministrationTests`.
+
 - **AB#10478** — `CkMethodHandlerHeartbeatService.StopAsync` no longer throws `ObjectDisposedException` when the host
   disposed the service first (a test host torn down from two sides, more often under load): `DisposeAsync` now only
   cancels the heartbeat's token source instead of disposing it, so a later `StopAsync` still stops the loop and
