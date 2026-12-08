@@ -115,15 +115,36 @@ public class CkParentTenantAdministrationTests
         var logs = new FakeLogCollector();
         var logger = new FakeLogger(logs);
 
-        await CkMethodCallerTenantRule.EvaluateAsync("u1", "studio", Parent, Child, Dump, EnforcingOptions(),
-            new Hierarchy(), logger, "gateway");
+        await CkMethodCallerTenantRule.EvaluateAsync("user-sub-4711", "studio", Parent, Child, Dump,
+            EnforcingOptions(), new Hierarchy(), logger, "gateway");
 
         var record = Assert.Single(logs.GetSnapshot());
         Assert.Equal(Microsoft.Extensions.Logging.LogLevel.Information, record.Level);
-        foreach (var expected in new[] { "u1", "studio", Parent, Child, Dump, "gateway" })
+        foreach (var expected in new[] { "client 'studio'", Parent, Child, Dump, "gateway" })
         {
             Assert.Contains(expected, record.Message);
         }
+
+        // AB#10636: the grant names the client, never the subject.
+        Assert.DoesNotContain("user-sub-4711", record.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("subject", record.Message, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("evil'client\nforged")]
+    public async Task EvaluateAsync_GrantLine_MissingOrHostileClientIsNamedNone_NeverTheSubject(string? clientId)
+    {
+        var logs = new FakeLogCollector();
+        var logger = new FakeLogger(logs);
+
+        await CkMethodCallerTenantRule.EvaluateAsync("user-sub-4711", clientId, Parent, Child, Dump,
+            EnforcingOptions(), new Hierarchy(), logger, "gateway");
+
+        var record = Assert.Single(logs.GetSnapshot());
+        Assert.Contains("client 'none'", record.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("user-sub-4711", record.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("evil", record.Message, StringComparison.Ordinal);
     }
 
     // ---------------------------------------------------------------- gateway check

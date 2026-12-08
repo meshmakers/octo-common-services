@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Runtime.Contracts.MongoDb;
 using Meshmakers.Octo.Services.Infrastructure.Authorization;
 using Meshmakers.Octo.Services.Infrastructure.Configuration;
@@ -84,6 +85,15 @@ internal class TenantAuthorizationMiddleware(
 {
     private const string TenantIdClaimType = "tenant_id";
     private const string ClientIdClaimType = "client_id";
+
+    /// <summary>
+    ///     The caller as every log line of this middleware names it (AB#10636): the token's client id through the engine's
+    ///     shared rule (<see cref="RtLoggableCaller.ClientIdFrom" />, <see cref="RtLoggableCaller.ClientName" />; exactly
+    ///     the <c>client_id</c> claim, sanitized, <c>none</c> when missing), never the <c>sub</c>. The authorization
+    ///     decisions keep reading the raw claim.
+    /// </summary>
+    private static string LoggedClient(HttpContext context) =>
+        RtLoggableCaller.ClientName(RtLoggableCaller.ClientIdFrom(context.User));
     private const bool ServiceToken = true;
     private const bool UserToken = false;
 
@@ -316,11 +326,10 @@ internal class TenantAuthorizationMiddleware(
             // child tenant is rare — if this line ever becomes hot in a host, that is the finding,
             // not noise to be suppressed.
             logger.LogInformation(
-                "User token of subject '{Subject}' (client '{ClientId}') was issued for tenant '{TokenTenantId}' " +
+                "User token of client '{ClientId}' was issued for tenant '{TokenTenantId}' " +
                 "and administers its child tenant '{RouteTenantId}' on endpoint '{Endpoint}' ({Basis}); allowed by the " +
                 "parent-tenant administration rule (AB#5060)",
-                context.User.FindFirstValue("sub") ?? context.User.FindFirstValue(ClaimTypes.NameIdentifier),
-                context.User.FindFirstValue(ClientIdClaimType) ?? "<none>",
+                LoggedClient(context),
                 tokenTenantId,
                 routeTenantId,
                 endpoint?.DisplayName ?? "<unnamed>",
@@ -340,11 +349,10 @@ internal class TenantAuthorizationMiddleware(
             // the combined "not an existing child" message also for an administration request of a request predicate
             var isParentAdministration = isParentAdministrationEndpoint || isParentAdministrationRequest;
             logger.LogWarning(
-                "Denied: user token of subject '{Subject}' (client '{ClientId}') was issued for tenant " +
+                "Denied: user token of client '{ClientId}' was issued for tenant " +
                 "'{TokenTenantId}' but addresses tenant '{RouteTenantId}' (parent administration endpoint or request: " +
                 "{IsParentAdministration}) (AB#5054)",
-                context.User.FindFirstValue("sub") ?? context.User.FindFirstValue(ClaimTypes.NameIdentifier),
-                context.User.FindFirstValue(ClientIdClaimType) ?? "<none>",
+                LoggedClient(context),
                 string.IsNullOrEmpty(tokenTenantId) ? "<none>" : tokenTenantId,
                 routeTenantId,
                 isParentAdministration);
@@ -357,13 +365,12 @@ internal class TenantAuthorizationMiddleware(
 
         // LogOnly: the inventory. The client id is what makes an entry actionable — it names the
         // application (Studio, the accounting app, the CLI, …), which is the unit an operator can
-        // actually go and fix; the subject alone only says that *someone* did it.
+        // actually go and fix. The line never names the subject (AB#10636).
         logger.LogWarning(
-            "User token of subject '{Subject}' (client '{ClientId}') was issued for tenant '{TokenTenantId}' " +
+            "User token of client '{ClientId}' was issued for tenant '{TokenTenantId}' " +
             "but addresses tenant '{RouteTenantId}'. This would be denied with " +
             "UserTokenEnforcement=Enforce (AB#5054)",
-            context.User.FindFirstValue("sub") ?? context.User.FindFirstValue(ClaimTypes.NameIdentifier),
-            context.User.FindFirstValue(ClientIdClaimType) ?? "<none>",
+            LoggedClient(context),
             string.IsNullOrEmpty(tokenTenantId) ? "<none>" : tokenTenantId,
             routeTenantId);
         Count(context, UserToken, clientId, endpoint, string.IsNullOrEmpty(tokenTenantId)
@@ -454,7 +461,7 @@ internal class TenantAuthorizationMiddleware(
         {
             logger.LogDebug(
                 "Service token of client '{ClientId}' is allow-listed for cross-tenant access; tenant '{RouteTenantId}' not checked",
-                clientId, routeTenantId);
+                LoggedClient(context), routeTenantId);
             // On its own tenant the allow-list grants nothing extra: counted as a match, like InvokeAsync treats it.
             var ownTenant = string.Equals(context.User.FindFirstValue(TenantIdClaimType), routeTenantId,
                 StringComparison.OrdinalIgnoreCase);
@@ -474,7 +481,7 @@ internal class TenantAuthorizationMiddleware(
             {
                 logger.LogWarning(
                     "Denied: service token of client '{ClientId}' carries no tenant_id claim but addresses tenant '{RouteTenantId}' (AB#5032)",
-                    clientId, routeTenantId);
+                    LoggedClient(context), routeTenantId);
                 Count(context, ServiceToken, clientId, endpoint, TenantAuthorizationOutcome.DeniedMissingTenantId);
                 await WriteForbiddenAsync(context, ServiceTokenDenialMessage(routeTenantId, null));
                 return false;
@@ -483,7 +490,7 @@ internal class TenantAuthorizationMiddleware(
             logger.LogWarning(
                 "Service token of client '{ClientId}' carries no tenant_id claim and addresses tenant '{RouteTenantId}'. " +
                 "This would be denied with ServiceTokenEnforcement=Enforce (AB#5032)",
-                clientId, routeTenantId);
+                LoggedClient(context), routeTenantId);
             Count(context, ServiceToken, clientId, endpoint, TenantAuthorizationOutcome.WouldDenyMissingTenantId);
             return true;
         }
@@ -498,7 +505,7 @@ internal class TenantAuthorizationMiddleware(
         {
             logger.LogWarning(
                 "Denied: service token of client '{ClientId}' was issued for tenant '{TokenTenantId}' but addresses tenant '{RouteTenantId}' (AB#5032)",
-                clientId, tokenTenantId, routeTenantId);
+                LoggedClient(context), tokenTenantId, routeTenantId);
             Count(context, ServiceToken, clientId, endpoint, TenantAuthorizationOutcome.Denied);
             await WriteForbiddenAsync(context, ServiceTokenDenialMessage(routeTenantId, tokenTenantId));
             return false;
@@ -507,7 +514,7 @@ internal class TenantAuthorizationMiddleware(
         logger.LogWarning(
             "Service token of client '{ClientId}' was issued for tenant '{TokenTenantId}' but addresses tenant '{RouteTenantId}'. " +
             "This would be denied with ServiceTokenEnforcement=Enforce (AB#5032)",
-            clientId, tokenTenantId, routeTenantId);
+            LoggedClient(context), tokenTenantId, routeTenantId);
         Count(context, ServiceToken, clientId, endpoint, TenantAuthorizationOutcome.WouldDeny);
         return true;
     }
@@ -601,7 +608,7 @@ internal class TenantAuthorizationMiddleware(
         logger.LogInformation(
             "Request to tenant '{RouteTenantId}', which does not exist, answered with {StatusCode} (client '{ClientId}')",
             routeTenantId, denial == null ? StatusCodes.Status404NotFound : StatusCodes.Status403Forbidden,
-            clientId ?? "<none>");
+            LoggedClient(context));
 
         context.Response.Clear();
         if (denial != null)

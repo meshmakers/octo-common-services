@@ -78,15 +78,15 @@ Gerald, 2026-11-16) the metrics and the logs show no refusal `Enforce` would mak
 
 ### Log lines (exact text, from the code)
 
-All are `Warning`. The S2 lines name client, tenant, outcome and transport; the S1 lines name subject, client and both
-tenants. None names the token or the `tenant_gen` value. The S2 lines are rate-limited to one per minute per transport,
+All are `Warning`. The S2 lines name client, tenant, outcome and transport; the S1 lines name client and both
+tenants, never the `sub`. None names the token or the `tenant_gen` value. The S2 lines are rate-limited to one per minute per transport,
 client, outcome and decision. Only `missing` and `mismatch` are logged: `lookup_failed` is counted but never logged, so
 gate (b)3 is checked through the metric only.
 
 | Source | `LogOnly` line (fixed part to search for) | Line after the switch |
 |---|---|---|
 | S2, every service and identity's grants (`TenantGenerationCheck`) | `Access token of client '…' for tenant '…' failed the tenant generation check (…, transport …). This would be denied with TenantGenerationEnforcement=Enforce` | `Denied: access token of client '…' for tenant '…' failed the tenant generation check` |
-| S1, identity user tokens (`TenantAuthorizationMiddleware`) | `User token of subject '…' (client '…') was issued for tenant '…' but addresses tenant '…'. This would be denied with UserTokenEnforcement=Enforce` | `Denied: user token of subject '…' (client '…') was issued for tenant '…' but addresses tenant '…'` |
+| S1, identity user tokens (`TenantAuthorizationMiddleware`) | `User token of client '…' was issued for tenant '…' but addresses tenant '…'. This would be denied with UserTokenEnforcement=Enforce` | `Denied: user token of client '…' was issued for tenant '…' but addresses tenant '…'` |
 | S1, identity service tokens without `tenant_id` | `Service token of client '…' carries no tenant_id claim and addresses tenant '…'. This would be denied with ServiceTokenEnforcement=Enforce` | `Denied: service token of client '…' carries no tenant_id claim` |
 | S1, identity service tokens of another tenant | `Service token of client '…' was issued for tenant '…' but addresses tenant '…'. This would be denied with ServiceTokenEnforcement=Enforce` | `Denied: service token of client '…' was issued for tenant '…'` |
 | identity, grant issued without generation (lifecycle read failed) | `Grant for tenant '…' stored without a tenant generation: the generation could not be read (…). It counts as missing when it is redeemed` | same |

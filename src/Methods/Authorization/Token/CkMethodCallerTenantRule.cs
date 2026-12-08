@@ -1,3 +1,4 @@
+using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Services.Infrastructure.Configuration;
 using Meshmakers.Octo.Services.Infrastructure.Services;
 using Meshmakers.Octo.Services.Infrastructure.TenantGeneration;
@@ -133,12 +134,12 @@ internal static class CkMethodCallerTenantRule
             return verdict;
         }
 
-        // Logged on every grant: this rule widens access, so who uses it must be reviewable afterwards.
+        // Logged on every grant: this rule widens access, so which client uses it must be reviewable afterwards. The
+        // line names the client through the engine's shared rule, never the subject (AB#10636).
         logger?.LogInformation(
-            "User token of subject '{Subject}' (client '{ClientId}') was issued for tenant '{TokenTenantId}' and calls CK method " +
+            "User token of client '{ClientId}' was issued for tenant '{TokenTenantId}' and calls CK method " +
             "{MethodId} on its child tenant '{CallTenantId}' ({Transport}); allowed by the parent-tenant administration rule",
-            subjectId, string.IsNullOrWhiteSpace(clientId) ? "<none>" : clientId, tokenTenantId, methodId, callTenantId,
-            transport);
+            RtLoggableCaller.ClientName(clientId), tokenTenantId, methodId, callTenantId, transport);
         return CkMethodCallerTenantVerdict.AllowedAsParentTenantAdministrator;
     }
 
