@@ -77,7 +77,7 @@ public class CkParentTenantAdministrationTests
         string methodId, string expected)
     {
         var verdict = await CkMethodCallerTenantRule.EvaluateAsync(user ? "u1" : null, user ? "studio" : "svc",
-            tokenTenant, callTenant, methodId, CkParentTenantAdministrationMethods.Contains(methodId), EnforcingOptions(), new Hierarchy(), NullLogger.Instance, "test");
+            tokenTenant, callTenant, methodId, CkParentTenantAdministrationMethods.Contains(methodId), EnforcingOptions(), new Hierarchy(), NullLogger.Instance);
 
         Assert.True(expected == verdict.ToString(), $"{because}: expected {expected}, got {verdict}");
     }
@@ -88,11 +88,10 @@ public class CkParentTenantAdministrationTests
         var hierarchy = new Hierarchy();
 
         await CkMethodCallerTenantRule.EvaluateAsync(null, "svc", Parent, Child, Dump, CkParentTenantAdministrationMethods.Contains(Dump), EnforcingOptions(), hierarchy,
-            null, "test");
+            null);
         await CkMethodCallerTenantRule.EvaluateAsync("u1", null, Parent, Child, OtherMethod, CkParentTenantAdministrationMethods.Contains(OtherMethod), EnforcingOptions(),
-            hierarchy, null, "test");
-        await CkMethodCallerTenantRule.EvaluateAsync("u1", null, null, Child, Dump, CkParentTenantAdministrationMethods.Contains(Dump), EnforcingOptions(), hierarchy, null,
-            "test");
+            hierarchy, null);
+        await CkMethodCallerTenantRule.EvaluateAsync("u1", null, null, Child, Dump, CkParentTenantAdministrationMethods.Contains(Dump), EnforcingOptions(), hierarchy, null);
 
         Assert.Equal(0, hierarchy.Reads);
     }
@@ -101,23 +100,37 @@ public class CkParentTenantAdministrationTests
     public async Task EvaluateAsync_WithoutReader_OrWithAFailingReader_Refuses()
     {
         var withoutReader = await CkMethodCallerTenantRule.EvaluateAsync("u1", null, Parent, Child, Dump, CkParentTenantAdministrationMethods.Contains(Dump),
-            EnforcingOptions(), null, null, "test");
+            EnforcingOptions(), null, null);
         var failingReader = await CkMethodCallerTenantRule.EvaluateAsync("u1", null, Parent, Child, Dump, CkParentTenantAdministrationMethods.Contains(Dump),
-            EnforcingOptions(), new Hierarchy { Throws = true }, NullLogger.Instance, "test");
+            EnforcingOptions(), new Hierarchy { Throws = true }, NullLogger.Instance);
 
         Assert.Equal(CkMethodCallerTenantVerdict.UserTenantMismatch, withoutReader);
         Assert.Equal(CkMethodCallerTenantVerdict.UserTenantMismatch, failingReader);
     }
 
     [Fact]
-    public async Task EvaluateAsync_LogsTheGrantAtInformation_WithoutTokenOrParameters()
+    public async Task EvaluateAsync_GrantsWithoutLogging_TheTransportRecordsTheGrantLater()
     {
         var logs = new FakeLogCollector();
-        var logger = new FakeLogger(logs);
 
-        await CkMethodCallerTenantRule.EvaluateAsync("user-sub-4711", "studio", Parent, Child, Dump, CkParentTenantAdministrationMethods.Contains(Dump),
-            EnforcingOptions(), new Hierarchy(), logger, "gateway");
+        var verdict = await CkMethodCallerTenantRule.EvaluateAsync("user-sub-4711", "studio", Parent, Child, Dump,
+            CkParentTenantAdministrationMethods.Contains(Dump), EnforcingOptions(), new Hierarchy(), new FakeLogger(logs));
 
+        // AB#10955: the rule only decides; the grant line is written by the transport once every later check passed
+        Assert.Equal(CkMethodCallerTenantVerdict.AllowedAsParentTenantAdministrator, verdict);
+        Assert.Empty(logs.GetSnapshot());
+    }
+
+    [Fact]
+    public void Grant_LogsAtInformation_OnceAndWithoutTokenOrParameters()
+    {
+        var logs = new FakeLogCollector();
+        var grant = new CkMethodParentTenantGrant(new FakeLogger(logs), null, "studio", Parent, Dump, Child, "gateway");
+
+        grant.Record();
+        grant.Record();
+
+        Assert.True(grant.IsRecorded);
         var record = Assert.Single(logs.GetSnapshot());
         Assert.Equal(Microsoft.Extensions.Logging.LogLevel.Information, record.Level);
         foreach (var expected in new[] { "client 'studio'", Parent, Child, Dump, "gateway" })
@@ -133,13 +146,10 @@ public class CkParentTenantAdministrationTests
     [Theory]
     [InlineData(null)]
     [InlineData("evil'client\nforged")]
-    public async Task EvaluateAsync_GrantLine_MissingOrHostileClientIsNamedNone_NeverTheSubject(string? clientId)
+    public void Grant_MissingOrHostileClientIsNamedNone_NeverTheSubject(string? clientId)
     {
         var logs = new FakeLogCollector();
-        var logger = new FakeLogger(logs);
-
-        await CkMethodCallerTenantRule.EvaluateAsync("user-sub-4711", clientId, Parent, Child, Dump, CkParentTenantAdministrationMethods.Contains(Dump),
-            EnforcingOptions(), new Hierarchy(), logger, "gateway");
+        new CkMethodParentTenantGrant(new FakeLogger(logs), null, clientId, Parent, Dump, Child, "gateway").Record();
 
         var record = Assert.Single(logs.GetSnapshot());
         Assert.Contains("client 'none'", record.Message, StringComparison.Ordinal);
@@ -186,12 +196,14 @@ public class CkParentTenantAdministrationTests
 
     [Theory]
     [InlineData(Child, Dump, CurrentGeneration, null)]
-    [InlineData(Child, OtherMethod, CurrentGeneration, CkMethodErrorCodes.MethodForbidden)]
-    [InlineData(Grandchild, Dump, CurrentGeneration, CkMethodErrorCodes.MethodForbidden)]
-    [InlineData(Child, Dump, OldGeneration, CkMethodErrorCodes.MethodForbidden)]
+    // a method without the opt-in keeps today's answer
+    [InlineData(Child, OtherMethod, CurrentGeneration, CkMethodTokenReasons.TenantNotAllowed)]
+    // AB#10955: on an opted-in method every refusal is the answer of a missing right (the target's position stays hidden)
+    [InlineData(Grandchild, Dump, CurrentGeneration, CkMethodAuthorizationErrors.ReasonNotAuthorized)]
+    [InlineData(Child, Dump, OldGeneration, CkMethodAuthorizationErrors.ReasonNotAuthorized)]
     // the generation is the parent's, never the child's: a parent token carrying the child's generation is refused
-    [InlineData(Child, Dump, ChildGeneration, CkMethodErrorCodes.MethodForbidden)]
-    public async Task InProcess_ParentRule(string callTenant, string methodId, string generation, string? expectedError)
+    [InlineData(Child, Dump, ChildGeneration, CkMethodAuthorizationErrors.ReasonNotAuthorized)]
+    public async Task InProcess_ParentRule(string callTenant, string methodId, string generation, string? expectedReason)
     {
         var options = EnforcingOptions();
         var filter = new CkMethodCallerTenantFilter(Options.Create(options),
@@ -212,22 +224,28 @@ public class CkParentTenantAdministrationTests
                 });
         }
 
-        Assert.Equal(expectedError is null, passed);
-        Assert.Equal(expectedError, response.Error?.Code);
+        Assert.Equal(expectedReason is null, passed);
+        Assert.Equal(expectedReason is null ? null : CkMethodErrorCodes.MethodForbidden, response.Error?.Code);
+        Assert.Equal(expectedReason,
+            response.Error?.Parameters.TryGetValue(CkMethodErrorParameters.Reason, out var reason) == true ? reason : null);
     }
 
     // ---------------------------------------------------------------- bus host
 
     [Theory]
-    [InlineData(Child, Dump, true, CurrentGeneration, true)]
-    [InlineData(Child, OtherMethod, true, CurrentGeneration, false)]
-    [InlineData(Sibling, Dump, true, CurrentGeneration, true)]
-    [InlineData(Grandchild, Dump, true, CurrentGeneration, false)]
-    [InlineData(Child, Dump, false, CurrentGeneration, false)]
-    [InlineData(Child, Dump, true, OldGeneration, false)]
-    [InlineData(Child, Dump, true, ChildGeneration, false)]
-    public async Task BusHost_ParentRule(string callTenant, string methodId, bool user, string generation, bool valid)
+    [InlineData(Child, Dump, true, CurrentGeneration, null)]
+    [InlineData(Child, OtherMethod, true, CurrentGeneration, CkMethodTokenReasons.TenantNotAllowed)]
+    [InlineData(Sibling, Dump, true, CurrentGeneration, null)]
+    // AB#10955: a refused user token on an opted-in method gets the answer of a missing right
+    [InlineData(Grandchild, Dump, true, CurrentGeneration, CkMethodAuthorizationErrors.ReasonNotAuthorized)]
+    // a service token never uses the parent rule: today's answer
+    [InlineData(Child, Dump, false, CurrentGeneration, CkMethodTokenReasons.TenantNotAllowed)]
+    [InlineData(Child, Dump, true, OldGeneration, CkMethodAuthorizationErrors.ReasonNotAuthorized)]
+    [InlineData(Child, Dump, true, ChildGeneration, CkMethodAuthorizationErrors.ReasonNotAuthorized)]
+    public async Task BusHost_ParentRule(string callTenant, string methodId, bool user, string generation,
+        string? expectedReason)
     {
+        var valid = expectedReason is null;
         var options = EnforcingOptions();
         using var f = new ValidatorFixture(tenantOptions: options, generationCheck: GenerationCheck(options),
             hierarchyReader: new Hierarchy());
@@ -244,7 +262,7 @@ public class CkParentTenantAdministrationTests
         }
         else
         {
-            Assert.Equal(CkMethodTokenReasons.TenantNotAllowed, result.Reason);
+            Assert.Equal(expectedReason, result.Reason);
         }
     }
 

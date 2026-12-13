@@ -383,7 +383,7 @@ public class CkMethodAuthorizationKeysTests
     [Theory]
     [InlineData(true, true)]
     [InlineData(false, false)]
-    public async Task BusHost_OptInComesFromTheDefinitionSource_AndTheGrantIsCounted(bool key, bool valid)
+    public async Task BusHost_OptInComesFromTheDefinitionSource_AndTheGrantIsCountedOnlyWhenRecorded(bool key, bool valid)
     {
         var options = EnforcingOptions();
         using var metrics = new TenantAuthorizationMetrics();
@@ -404,7 +404,11 @@ public class CkMethodAuthorizationKeysTests
 
         var result = await f.Validator.ValidateAsync(request, Ct);
 
+        // AB#10955: the validator only hands the grant over; the invoker records it after the declared authorization
         Assert.Equal(valid, result.IsValid);
+        Assert.Empty(listener.Grants("keys-test-client"));
+        Assert.Equal(valid, result.ParentTenantGrant is not null);
+        result.ParentTenantGrant?.Record();
         var grants = listener.Grants("keys-test-client");
         Assert.Equal(valid ? 1 : 0, grants.Count);
         if (valid)

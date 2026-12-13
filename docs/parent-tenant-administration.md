@@ -42,12 +42,35 @@ only for a caller of another tenant), the authorization filter and the bus handl
 bus host's token validation (`ICkMethodCallerTokenValidator.ValidateForRequestAsync` with the CK type, called through the
 `ValidateAsync(CkMethodRequest)` extension; the default interface implementations fall back to `ValidateForMethodAsync` and then
 to the exact match). The synchronous `CkMethodCallerTenantCheck.IsRefused` and `ValidateAsync(token, tenant)` without a method
-keep the exact match. Every grant is logged at Information with client (never the `sub`), token tenant, call tenant, method id and
-the place of the check; never the token or the parameters. The places that execute the call (in-process filter, bus host) also
-count it in `octo.tenant_auth.decisions` with outcome `allowed_parent_admin` and label `transport=method` (the middleware's
-decisions carry `transport=http`); the gateway's pre-check does not count, so a call counts once. Operation records of these
+keep the exact match. Operation records of these
 methods are readable by the parent through the asset repository's `runtime.operations` (records of the closed list only);
 `CkMethodOperationQuery.MethodIds` restricts a store query to a method set (an empty set matches nothing).
+
+**Grant line and metric only for an actual grant (AB#10955).** The tenant rule (`CkMethodCallerTenantRule.EvaluateAsync`) only
+decides; it neither logs nor counts. A grant of the rule is handed on as a `CkMethodParentTenantGrant` and recorded only after
+every later check allowed the call:
+
+| Transport | Where the grant is recorded | Checks that run before it |
+|---|---|---|
+| in-process | `CkMethodAuthorizationFilter` (band 200), right before `next` (`CkMethodInvocationFacts.ParentTenantGrant`); a host without that filter: the caller-tenant filter after `next` | tenant rule, tenant generation (band 150), declared authorization (scopes, roles) |
+| bus | `CkMethodHandlerInvoker`, after the evaluator (`CkMethodTokenValidationResult.ParentTenantGrant`) | token validation, tenant rule, tenant generation, declared authorization |
+| gateway (asset repository) | its own line after step 1 (scopes, roles); it never counts | tenant rule, declared authorization |
+
+Recording writes the Information line of the AB#5060 rule (client, never the `sub`; token tenant, call tenant, method id, the place
+of the check; never the token or the parameters) and counts `octo.tenant_auth.decisions` with outcome `allowed_parent_admin` and
+label `transport=method`, once per call. A refused call (no role, missing scope, stale tenant generation) writes only its refusal:
+0 grant lines, 0 counts. **Difference to REST:** the middleware's outcome `allowed_parent_admin` (`transport=http`) is still the
+tenant-level decision of `TenantAuthorizationMiddleware`, counted before the endpoint's own authorization runs; a REST request
+the endpoint then refuses for a missing role is still counted there. Read `transport=http` as "passed the tenant gate",
+`transport=method` as "allowed and executed".
+
+**One answer for a refused call (AB#10955).** A user token of another tenant that calls an opted-in method gets the answer of a
+home-tenant caller without the right, `METHOD_FORBIDDEN` with reason `not-authorized` (`CkMethodCallerTenantRule.RefusalReason`),
+in every case: the call tenant is not a child (sibling, unrelated, child to parent, a grandchild of an ordinary parent), the
+hierarchy lookup failed or no reader is registered, the tenant generation of P is stale, or the role is missing. The response
+therefore does not reveal whether the target is a child of the caller's tenant; the server log keeps the verdict
+(`UserTenantMismatch`, `TenantGeneration`, the evaluator's denial). A method **without** the opt-in and a service token keep the
+answer `tenant-not-allowed` (the parent rule never applies to them, so it tells nothing about the hierarchy).
 
 ## Any caller of the tenant (`anyTenantCaller`)
 

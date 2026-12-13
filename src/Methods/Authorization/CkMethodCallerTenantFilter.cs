@@ -77,14 +77,18 @@ public sealed class CkMethodCallerTenantFilter(
                     context.CancellationToken).ConfigureAwait(false);
                 if (decision == TenantGenerationDecision.Deny)
                 {
+                    // AB#10955: on the parent-tenant path the answer is the one of a missing right, so it does not tell
+                    // that the target is a child; the log keeps the cause
+                    var reason = check.IsParentTenantAdministration
+                        ? CkMethodAuthorizationErrors.ReasonNotAuthorized
+                        : CkMethodTokenReasons.TenantNotAllowed;
                     logger.LogWarning(
                         "CK method {MethodId} invocation {InvocationId} refused in tenant {TenantId} (transport {Transport}): caller token {Reason} (TenantGeneration)",
-                        request.MethodId, request.InvocationId, request.TenantId, context.Transport,
-                        CkMethodTokenReasons.TenantNotAllowed);
+                        request.MethodId, request.InvocationId, request.TenantId, context.Transport, reason);
                     return CkMethodResponse.Failed(request.InvocationId, string.Empty,
                         CkMethodError.Create(CkMethodErrorCodes.MethodForbidden,
                             (CkMethodErrorParameters.MethodId, request.MethodId),
-                            (CkMethodErrorParameters.Reason, CkMethodTokenReasons.TenantNotAllowed)));
+                            (CkMethodErrorParameters.Reason, reason)));
                 }
 
                 if (decision == TenantGenerationDecision.Unavailable)
@@ -100,7 +104,16 @@ public sealed class CkMethodCallerTenantFilter(
                 }
             }
 
-            return await next(request).ConfigureAwait(false);
+            // AB#10955: the grant is recorded by the authorization filter once the declared authorization allowed the call;
+            // a host without that filter runs no declared authorization, so the call is allowed here and recorded after it
+            context.Facts.ParentTenantGrant = check.ParentTenantGrant;
+            var response = await next(request).ConfigureAwait(false);
+            if (check.ParentTenantGrant is { IsRecorded: false } grant && !context.Facts.AuthorizationEvaluated)
+            {
+                grant.Record();
+            }
+
+            return response;
         }
 
         logger.LogWarning(

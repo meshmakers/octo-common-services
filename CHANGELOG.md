@@ -18,7 +18,13 @@ entries are grouped by work item until a release assigns the version.
   falls back to `ValidateForMethodAsync`). `octo.tenant_auth.decisions` gets the label `transport` (`http` for the middleware,
   `method` for a parent-tenant grant of a CK method call, `TenantAuthorizationMetrics.RecordMethodParentTenantAdministration`).
   Behaviour change: a host that accepted a user principal of another tenant for a method without the opt-in now refuses it at
-  the evaluator too. Docs: `docs/parent-tenant-administration.md`, `docs/tenant-authorization.md`.
+  the evaluator too. The grant line and the `transport=method` count are written only for an actual grant: in-process by the
+  authorization filter after the declared authorization, on the bus by the handler host after the tenant generation and the
+  declared authorization (`CkMethodParentTenantGrant`, `CkMethodInvocationFacts.ParentTenantGrant`,
+  `CkMethodTokenValidationResult.ParentTenantGrant`); `CkMethodCallerTenantRule.EvaluateAsync` no longer logs or counts. A
+  refused user token of another tenant on an opted-in method answers `not-authorized` (the answer of a missing right), not
+  `tenant-not-allowed`, so the response does not reveal whether the target is a child. Docs:
+  `docs/parent-tenant-administration.md`, `docs/tenant-authorization.md`, `docs/tenant-generation-check.md`.
 
 - **AB#10592** — `ImportRtCommandRequest.InitiatedByClientId` (optional, `string?`): the `client_id` of the caller's token,
   as the export requests already carry it. The bot passes it to the engine (`RtImportCallerContext.ClientId`), so the

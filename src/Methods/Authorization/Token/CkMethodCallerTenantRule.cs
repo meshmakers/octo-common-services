@@ -44,9 +44,23 @@ internal enum CkMethodCallerTenantVerdict
 ///         <c>authorization.allowParentTenantAdministration</c>, or the transitional closed list): a <b>user</b> token (with
 ///         <c>sub</c>) issued for tenant P may call such a method on tenant C when <c>ITenantHierarchyReader.IsChildTenantAsync(P, C)</c> is true (one level for an
 ///         ordinary parent, the whole estate for the system tenant; cached, fail-closed). Every other method, every service token
-///         and every caller without a hierarchy reader keeps the exact match of <see cref="Evaluate" />. The grant is logged at
-///         Information (subject, client, token tenant, call tenant, method id; never the token or the parameters). The tenant
+///         and every caller without a hierarchy reader keeps the exact match of <see cref="Evaluate" />. The tenant
 ///         generation step below checks the token tenant P on this path too.
+///     </para>
+///     <para>
+///         <b>Grant line and metric only for an actual grant (AB#10955).</b> The rule itself neither logs nor counts a grant:
+///         the transports hold a <see cref="CkMethodParentTenantGrant" /> and record it (the Information line of the AB#5060
+///         rule and <c>octo.tenant_auth.decisions</c> outcome <c>allowed_parent_admin</c>, transport <c>method</c>) only after
+///         every later check allowed the call: in-process after the declared authorization (<c>CkMethodAuthorizationFilter</c>),
+///         on the bus after the tenant generation check and the declared authorization (<c>CkMethodHandlerInvoker</c>). A
+///         refused call writes only its refusal.
+///     </para>
+///     <para>
+///         <b>One answer for every refusal of an opted-in method (AB#10955).</b> A user token of another tenant that calls a
+///         method opting in to the rule is refused with the answer of a home-tenant caller without the right
+///         (<c>METHOD_FORBIDDEN</c>, reason <c>not-authorized</c>, <see cref="RefusalReason" />), whether the call tenant is
+///         not a child, the hierarchy lookup failed, the tenant generation is stale or the role is missing; the response
+///         does not tell whether the target is a child of the caller's tenant. The server log keeps the verdict.
 ///     </para>
 ///     <para>
 ///         <b>Tenant generation (AB#8999).</b> <see cref="CheckGenerationAsync" /> is the second step of the rule, run by both
@@ -92,7 +106,7 @@ internal static class CkMethodCallerTenantRule
     ///     (<see cref="CkMethodCallerTenantVerdict.AllowedAsParentTenantAdministrator" />) when the method opts in
     ///     (<paramref name="methodOptsIn" />), the token carries a <c>tenant_id</c> and
     ///     <paramref name="hierarchyReader" /> answers that the call tenant is a child of it. Without a reader the rule is off
-    ///     (fail-closed). The grant is logged at Information when <paramref name="logger" /> is given.
+    ///     (fail-closed). The grant is neither logged nor counted here (<see cref="CkMethodParentTenantGrant" />).
     /// </summary>
     /// <param name="subjectId">The <c>sub</c> claim.</param>
     /// <param name="clientId">The <c>client_id</c> claim.</param>
@@ -105,17 +119,10 @@ internal static class CkMethodCallerTenantRule
     /// </param>
     /// <param name="tenantOptions">The cross-tenant allow-list.</param>
     /// <param name="hierarchyReader">The cached hierarchy reader; <c>null</c> = no parent-tenant rule.</param>
-    /// <param name="logger">Logs the grant; <c>null</c> = not logged.</param>
-    /// <param name="transport">Names the place of the check in the log (gateway, in-process, bus).</param>
-    /// <param name="metrics">
-    ///     Counts the grant (<c>octo.tenant_auth.decisions</c>, outcome <c>allowed_parent_admin</c>, transport <c>method</c>);
-    ///     passed by the places that execute the call (in-process filter, bus host), not by the gateway's pre-check, so a call
-    ///     counts once.
-    /// </param>
+    /// <param name="logger">Logs a hierarchy reader that throws; <c>null</c> = not logged.</param>
     public static async ValueTask<CkMethodCallerTenantVerdict> EvaluateAsync(string? subjectId, string? clientId,
         string? tokenTenantId, string callTenantId, string? methodId, bool methodOptsIn,
-        TenantAuthorizationOptions tenantOptions, ITenantHierarchyReader? hierarchyReader, ILogger? logger,
-        string transport, TenantAuthorizationMetrics? metrics = null)
+        TenantAuthorizationOptions tenantOptions, ITenantHierarchyReader? hierarchyReader, ILogger? logger)
     {
         var verdict = Evaluate(subjectId, clientId, tokenTenantId, callTenantId, tenantOptions);
         if (verdict != CkMethodCallerTenantVerdict.UserTenantMismatch ||
@@ -141,20 +148,23 @@ internal static class CkMethodCallerTenantRule
             return verdict;
         }
 
-        if (!isChild)
-        {
-            return verdict;
-        }
-
-        // Logged on every grant: this rule widens access, so which client uses it must be reviewable afterwards. The
-        // line names the client through the engine's shared rule, never the subject (AB#10636).
-        logger?.LogInformation(
-            "User token of client '{ClientId}' was issued for tenant '{TokenTenantId}' and calls CK method " +
-            "{MethodId} on its child tenant '{CallTenantId}' ({Transport}); allowed by the parent-tenant administration rule",
-            RtLoggableCaller.ClientName(clientId), tokenTenantId, methodId, callTenantId, transport);
-        metrics?.RecordMethodParentTenantAdministration(clientId);
-        return CkMethodCallerTenantVerdict.AllowedAsParentTenantAdministrator;
+        return isChild ? CkMethodCallerTenantVerdict.AllowedAsParentTenantAdministrator : verdict;
     }
+
+    /// <summary>
+    ///     The <c>reason</c> of a refusal by the rule: <c>token-invalid</c> for a token with neither <c>sub</c> nor
+    ///     <c>client_id</c>; <c>not-authorized</c> (the answer of a home-tenant caller without the right) for a user token of
+    ///     another tenant on a method that opts in to parent-tenant administration, so the answer is the same whether the call
+    ///     tenant is a child or not (AB#10955); <c>tenant-not-allowed</c> otherwise.
+    /// </summary>
+    /// <param name="verdict">The refusing verdict.</param>
+    /// <param name="methodOptsIn"><c>true</c> when the called method opts in to the parent-tenant administration rule.</param>
+    public static string RefusalReason(CkMethodCallerTenantVerdict verdict, bool methodOptsIn) => verdict switch
+    {
+        CkMethodCallerTenantVerdict.NoIdentity => CkMethodTokenReasons.TokenInvalid,
+        CkMethodCallerTenantVerdict.UserTenantMismatch when methodOptsIn => CkMethodAuthorizationErrors.ReasonNotAuthorized,
+        _ => CkMethodTokenReasons.TenantNotAllowed
+    };
 
     /// <summary><c>true</c> for <see cref="CkMethodCallerTenantVerdict.Allowed" /> and the parent-tenant grant.</summary>
     public static bool IsAllowed(this CkMethodCallerTenantVerdict verdict) =>
@@ -186,4 +196,60 @@ internal static class CkMethodCallerTenantRule
             TenantGenerationTransports.Method, clientId), cancellationToken).ConfigureAwait(false);
         return result.Decision;
     }
+}
+
+/// <summary>
+///     A grant of the parent-tenant administration rule (<see cref="CkMethodCallerTenantRule.EvaluateAsync" />) that is not
+///     recorded yet (AB#10955). The transport that executes the call records it once every later check allowed the call:
+///     the Information line of the AB#5060 rule (client, token tenant, child tenant, method id, transport; never the subject,
+///     the token or the parameters) and <c>octo.tenant_auth.decisions</c> outcome <c>allowed_parent_admin</c>, transport
+///     <c>method</c>. A call that a later check refuses never records it, so the audit line and the count name only calls that
+///     were really allowed. One instance belongs to one call; <see cref="Record" /> is idempotent.
+/// </summary>
+public sealed class CkMethodParentTenantGrant
+{
+    private readonly ILogger? _logger;
+    private readonly TenantAuthorizationMetrics? _metrics;
+    private readonly string? _clientId;
+    private readonly string? _tokenTenantId;
+    private readonly string? _methodId;
+    private readonly string _callTenantId;
+    private readonly string _transport;
+
+    internal CkMethodParentTenantGrant(ILogger? logger, TenantAuthorizationMetrics? metrics, string? clientId,
+        string? tokenTenantId, string? methodId, string callTenantId, string transport)
+    {
+        _logger = logger;
+        _metrics = metrics;
+        _clientId = clientId;
+        _tokenTenantId = tokenTenantId;
+        _methodId = methodId;
+        _callTenantId = callTenantId;
+        _transport = transport;
+    }
+
+    /// <summary><c>true</c> once <see cref="Record" /> wrote the line and counted the grant.</summary>
+    public bool IsRecorded { get; private set; }
+
+    /// <summary>Writes the grant line and counts the grant, at most once.</summary>
+    internal void Record()
+    {
+        if (IsRecorded)
+        {
+            return;
+        }
+
+        IsRecorded = true;
+        // Logged on every grant: this rule widens access, so which client uses it must be reviewable afterwards. The
+        // line names the client through the engine's shared rule, never the subject (AB#10636).
+        _logger?.LogInformation(
+            "User token of client '{ClientId}' was issued for tenant '{TokenTenantId}' and calls CK method " +
+            "{MethodId} on its child tenant '{CallTenantId}' ({Transport}); allowed by the parent-tenant administration rule",
+            RtLoggableCaller.ClientName(_clientId), _tokenTenantId, _methodId, _callTenantId, _transport);
+        _metrics?.RecordMethodParentTenantAdministration(_clientId);
+    }
+
+    /// <summary>Never prints a claim value.</summary>
+    public override string ToString() =>
+        $"{nameof(CkMethodParentTenantGrant)} {{ Transport = {_transport}, IsRecorded = {IsRecorded} }}";
 }

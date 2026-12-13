@@ -152,7 +152,7 @@ internal sealed class CkMethodCallerTokenValidator : ICkMethodCallerTokenValidat
             }
         }
 
-        var (claimsFailure, category) = await CheckClaimsAsync(principal, expectedTenantId, methodId, ckTypeId)
+        var (claimsFailure, category, grant) = await CheckClaimsAsync(principal, expectedTenantId, methodId, ckTypeId)
             .ConfigureAwait(false);
         if (claimsFailure is not null)
         {
@@ -167,19 +167,23 @@ internal sealed class CkMethodCallerTokenValidator : ICkMethodCallerTokenValidat
 
         if (!await AllowTenantGenerationAsync(principal, expectedTenantId, cancellationToken).ConfigureAwait(false))
         {
-            return Refuse(expectedTenantId, CkMethodTokenReasons.TenantNotAllowed, Category.TenantGeneration);
+            // AB#10955: on the parent-tenant path the answer is the one of a missing right (the log keeps the category)
+            return Refuse(expectedTenantId,
+                grant is null ? CkMethodTokenReasons.TenantNotAllowed : CkMethodAuthorizationErrors.ReasonNotAuthorized,
+                Category.TenantGeneration);
         }
 
-        return CkMethodTokenValidationResult.Valid(BuildPrincipal(principal, expectedTenantId));
+        // AB#10955: a parent-tenant grant is recorded by the invoker after the declared authorization, never here
+        return CkMethodTokenValidationResult.Valid(BuildPrincipal(principal, expectedTenantId), grant);
     }
 
-    private async ValueTask<(string? Failure, Category Category)> CheckClaimsAsync(ClaimsPrincipal principal,
-        string expectedTenantId, string? methodId, string? ckTypeId)
+    private async ValueTask<(string? Failure, Category Category, CkMethodParentTenantGrant? Grant)> CheckClaimsAsync(
+        ClaimsPrincipal principal, string expectedTenantId, string? methodId, string? ckTypeId)
     {
         // AB#6054: an agent acts only through its MCP mandate; its token never calls a CK method, whatever else it carries.
         if (Infrastructure.Authorization.AgentTokens.IsAgentToken(principal))
         {
-            return (CkMethodTokenReasons.AgentTokenNotAccepted, Category.AgentToken);
+            return (CkMethodTokenReasons.AgentTokenNotAccepted, Category.AgentToken, null);
         }
 
         if (!string.IsNullOrWhiteSpace(_options.RequiredScope) && !principal
@@ -187,7 +191,7 @@ internal sealed class CkMethodCallerTokenValidator : ICkMethodCallerTokenValidat
                 .SelectMany(c => c.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 .Contains(_options.RequiredScope, StringComparer.Ordinal))
         {
-            return (CkMethodTokenReasons.TokenInvalid, Category.ScopeMissing);
+            return (CkMethodTokenReasons.TokenInvalid, Category.ScopeMissing, null);
         }
 
         // the one caller-tenant rule, shared with the in-process transport (AB#8711); with a method id it includes the
@@ -196,18 +200,22 @@ internal sealed class CkMethodCallerTokenValidator : ICkMethodCallerTokenValidat
         var methodOptsIn = methodId is not null &&
                            CkParentTenantAdministrationMethods.IsOptedIn(methodId,
                                FindDefinition(expectedTenantId, tokenTenantId, ckTypeId, methodId));
+        var clientId = principal.FindFirstValue(ClientIdClaimType);
         var verdict = await CkMethodCallerTenantRule.EvaluateAsync(principal.FindFirstValue(SubClaimType),
-            principal.FindFirstValue(ClientIdClaimType), tokenTenantId, expectedTenantId, methodId, methodOptsIn,
-            _tenantOptions, methodId is null ? null : _hierarchyReader, _logger, "bus", _metrics).ConfigureAwait(false);
+            clientId, tokenTenantId, expectedTenantId, methodId, methodOptsIn,
+            _tenantOptions, methodId is null ? null : _hierarchyReader, _logger).ConfigureAwait(false);
+        // AB#10955: a refused user token of another tenant on an opted-in method gets the answer of a missing right
+        var reason = CkMethodCallerTenantRule.RefusalReason(verdict, methodOptsIn);
         return verdict switch
         {
-            CkMethodCallerTenantVerdict.Allowed or CkMethodCallerTenantVerdict.AllowedAsParentTenantAdministrator =>
-                (null, Category.None),
-            CkMethodCallerTenantVerdict.UserTenantMismatch => (CkMethodTokenReasons.TenantNotAllowed, Category.UserTenant),
-            CkMethodCallerTenantVerdict.ServiceTenantMismatch =>
-                (CkMethodTokenReasons.TenantNotAllowed, Category.ServiceTenant),
+            CkMethodCallerTenantVerdict.Allowed => (null, Category.None, null),
+            CkMethodCallerTenantVerdict.AllowedAsParentTenantAdministrator => (null, Category.None,
+                new CkMethodParentTenantGrant(_logger, _metrics, clientId, tokenTenantId, methodId, expectedTenantId,
+                    "bus")),
+            CkMethodCallerTenantVerdict.UserTenantMismatch => (reason, Category.UserTenant, null),
+            CkMethodCallerTenantVerdict.ServiceTenantMismatch => (reason, Category.ServiceTenant, null),
             // no sub and no client_id: the token cannot be attributed to a caller
-            _ => (CkMethodTokenReasons.TokenInvalid, Category.NoIdentity)
+            _ => (reason, Category.NoIdentity, null)
         };
     }
 

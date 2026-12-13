@@ -37,10 +37,12 @@ public static class CkMethodTokenReasons
 /// <summary>Outcome of <see cref="ICkMethodCallerTokenValidator" />: a validated principal or a language-neutral failure.</summary>
 public sealed class CkMethodTokenValidationResult
 {
-    private CkMethodTokenValidationResult(CkMethodPrincipal? principal, CkMethodFailure? failure)
+    private CkMethodTokenValidationResult(CkMethodPrincipal? principal, CkMethodFailure? failure,
+        CkMethodParentTenantGrant? parentTenantGrant = null)
     {
         Principal = principal;
         Failure = failure;
+        ParentTenantGrant = parentTenantGrant;
     }
 
     /// <summary><c>true</c> when the token is valid for the tenant; <see cref="Principal" /> is set.</summary>
@@ -58,7 +60,15 @@ public sealed class CkMethodTokenValidationResult
     /// <summary>The reason of <see cref="Failure" />, or <c>null</c> when the token is valid.</summary>
     public string? Reason => Failure is { } f && f.Parameters.TryGetValue(CkMethodErrorParameters.Reason, out var r) ? r : null;
 
-    internal static CkMethodTokenValidationResult Valid(CkMethodPrincipal principal) => new(principal, null);
+    /// <summary>
+    ///     The not yet recorded grant of the parent-tenant administration rule, or <c>null</c> (AB#10955). The handler host
+    ///     records it after the declared authorization allowed the call, so a refused call is neither logged as a grant nor
+    ///     counted.
+    /// </summary>
+    public CkMethodParentTenantGrant? ParentTenantGrant { get; }
+
+    internal static CkMethodTokenValidationResult Valid(CkMethodPrincipal principal,
+        CkMethodParentTenantGrant? parentTenantGrant = null) => new(principal, null, parentTenantGrant);
 
     internal static CkMethodTokenValidationResult Refused(string reason) => new(null,
         new CkMethodFailure(CkMethodErrorCodes.MethodForbidden,
