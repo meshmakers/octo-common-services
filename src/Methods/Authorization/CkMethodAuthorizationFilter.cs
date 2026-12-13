@@ -38,10 +38,13 @@ public sealed class CkMethodAuthorizationFilter(
         var decision = definition == null
             ? CkMethodAuthorizationDecision.Deny(CkMethodDenial.UnknownMethod)
             : evaluator.Evaluate(definition.Authorization, definition.Kind, request.TargetRtId,
-                principalProvider.GetPrincipal(context));
+                principalProvider.GetPrincipal(context), new CkMethodCallContext(request.TenantId, request.MethodId));
 
+        context.Facts.AuthorizationEvaluated = true;
         if (decision.Allowed)
         {
+            // AB#10955: a parent-tenant grant is logged and counted only now, after the scopes and roles allowed the call
+            context.Facts.ParentTenantGrant?.Record();
             return next(request);
         }
 

@@ -1,6 +1,8 @@
 using System.Diagnostics.CodeAnalysis;
+using Meshmakers.Octo.ConstructionKit.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Methods;
 using Meshmakers.Octo.Services.Infrastructure.Configuration;
+using Meshmakers.Octo.Services.Infrastructure.Middleware;
 using Meshmakers.Octo.Services.Infrastructure.Services;
 using Microsoft.Extensions.Logging;
 
@@ -29,25 +31,58 @@ public static class CkMethodCallerTenantCheck
     /// <param name="hierarchyReader">The cached tenant hierarchy; <c>null</c> = no parent-tenant rule.</param>
     /// <param name="logger">Logs a parent-tenant grant at Information; <c>null</c> = not logged.</param>
     /// <param name="transport">Names the place of the check in the grant log.</param>
-    public static async ValueTask<CkMethodCallerTenantCheckResult> CheckAsync(CkMethodPrincipal? principal,
+    public static ValueTask<CkMethodCallerTenantCheckResult> CheckAsync(CkMethodPrincipal? principal,
         string callTenantId, string methodId, TenantAuthorizationOptions tenantOptions,
-        ITenantHierarchyReader? hierarchyReader, ILogger? logger, string transport)
+        ITenantHierarchyReader? hierarchyReader, ILogger? logger, string transport) =>
+        CheckAsync(principal, callTenantId, methodId, null, tenantOptions, hierarchyReader, logger, transport, null);
+
+    /// <summary>
+    ///     The check with the parent-tenant administration rule for a host that knows the CK definition of the called method:
+    ///     the method opts in when <paramref name="definition" /> declares <c>authorization.allowParentTenantAdministration</c>
+    ///     (or, during the transition, when it is on <see cref="CkParentTenantAdministrationMethods" />). Otherwise as
+    ///     <see cref="CheckAsync(CkMethodPrincipal?, string, string, TenantAuthorizationOptions, ITenantHierarchyReader?, ILogger?, string)" />.
+    /// </summary>
+    /// <param name="principal">The caller.</param>
+    /// <param name="callTenantId">The tenant of the call (route tenant).</param>
+    /// <param name="methodId">The method id, named in the refusal.</param>
+    /// <param name="definition">The definition of the called method from the call tenant's CK cache; <c>null</c> = unknown.</param>
+    /// <param name="tenantOptions">The cross-tenant allow-list of service clients.</param>
+    /// <param name="hierarchyReader">The cached tenant hierarchy; <c>null</c> = no parent-tenant rule.</param>
+    /// <param name="logger">
+    ///     Writes the grant line when the caller records <see cref="CkMethodCallerTenantCheckResult.ParentTenantGrant" />;
+    ///     <c>null</c> = not logged.
+    /// </param>
+    /// <param name="transport">Names the place of the check in the grant log.</param>
+    /// <param name="metrics">
+    ///     Counts the grant when the caller records it; pass it only where the call is executed, so a call counts once.
+    /// </param>
+    public static async ValueTask<CkMethodCallerTenantCheckResult> CheckAsync(CkMethodPrincipal? principal,
+        string callTenantId, string methodId, CkMethodDto? definition, TenantAuthorizationOptions tenantOptions,
+        ITenantHierarchyReader? hierarchyReader, ILogger? logger, string transport, TenantAuthorizationMetrics? metrics)
     {
         ArgumentNullException.ThrowIfNull(tenantOptions);
         if (principal is not { IsFromAccessToken: true })
         {
-            return CkMethodCallerTenantCheckResult.Allow(nameof(CkMethodCallerTenantVerdict.Allowed), false);
+            return CkMethodCallerTenantCheckResult.Allow(nameof(CkMethodCallerTenantVerdict.Allowed), null);
         }
 
-        // the client of a user token sits in TokenClientId (ClientId stays null for users); the rule only logs it for users
-        var result = await CkMethodCallerTenantRule.EvaluateAsync(principal.SubjectId,
-            principal.TokenClientId ?? principal.ClientId, principal.TokenTenantId, callTenantId, methodId, tenantOptions,
-            hierarchyReader, logger, transport)
+        // the client of a user token sits in TokenClientId (ClientId stays null for users); the grant names it for users
+        var clientId = principal.TokenClientId ?? principal.ClientId;
+        var optsIn = CkParentTenantAdministrationMethods.IsOptedIn(methodId, definition);
+        var result = await CkMethodCallerTenantRule.EvaluateAsync(principal.SubjectId, clientId, principal.TokenTenantId,
+                callTenantId, methodId, optsIn, tenantOptions, hierarchyReader, logger)
             .ConfigureAwait(false);
-        return result.IsAllowed()
-            ? CkMethodCallerTenantCheckResult.Allow(result.ToString(),
-                result == CkMethodCallerTenantVerdict.AllowedAsParentTenantAdministrator)
-            : CkMethodCallerTenantCheckResult.Refuse(Refusal(result, methodId), result.ToString());
+        if (!result.IsAllowed())
+        {
+            return CkMethodCallerTenantCheckResult.Refuse(Refusal(result, methodId, optsIn), result.ToString());
+        }
+
+        // AB#10955: the grant is recorded by the caller only once every later check allowed the call
+        var grant = result == CkMethodCallerTenantVerdict.AllowedAsParentTenantAdministrator
+            ? new CkMethodParentTenantGrant(logger, metrics, clientId, principal.TokenTenantId, methodId, callTenantId,
+                transport)
+            : null;
+        return CkMethodCallerTenantCheckResult.Allow(result.ToString(), grant);
     }
 
     /// <summary>
@@ -82,29 +117,24 @@ public static class CkMethodCallerTenantCheck
             return false;
         }
 
-        error = Refusal(result, methodId);
+        error = Refusal(result, methodId, false);
         return true;
     }
 
-    private static CkMethodError Refusal(CkMethodCallerTenantVerdict verdict, string methodId)
-    {
-        var reason = verdict == CkMethodCallerTenantVerdict.NoIdentity
-            ? CkMethodTokenReasons.TokenInvalid
-            : CkMethodTokenReasons.TenantNotAllowed;
-        return CkMethodError.Create(CkMethodErrorCodes.MethodForbidden,
+    private static CkMethodError Refusal(CkMethodCallerTenantVerdict verdict, string methodId, bool methodOptsIn) =>
+        CkMethodError.Create(CkMethodErrorCodes.MethodForbidden,
             (CkMethodErrorParameters.MethodId, methodId),
-            (CkMethodErrorParameters.Reason, reason));
-    }
+            (CkMethodErrorParameters.Reason, CkMethodCallerTenantRule.RefusalReason(verdict, methodOptsIn)));
 }
 
-/// <summary>The outcome of <see cref="CkMethodCallerTenantCheck.CheckAsync" />.</summary>
+/// <summary>The outcome of <c>CkMethodCallerTenantCheck.CheckAsync</c>.</summary>
 public sealed class CkMethodCallerTenantCheckResult
 {
-    private CkMethodCallerTenantCheckResult(CkMethodError? error, string verdict, bool isParentTenantAdministration)
+    private CkMethodCallerTenantCheckResult(CkMethodError? error, string verdict, CkMethodParentTenantGrant? grant)
     {
         Error = error;
         Verdict = verdict;
-        IsParentTenantAdministration = isParentTenantAdministration;
+        ParentTenantGrant = grant;
     }
 
     /// <summary><c>true</c> when the caller may not act in the tenant of the call; <see cref="Error" /> is then set.</summary>
@@ -118,11 +148,17 @@ public sealed class CkMethodCallerTenantCheckResult
     public string Verdict { get; }
 
     /// <summary><c>true</c> when the call is allowed by the parent-tenant administration rule.</summary>
-    public bool IsParentTenantAdministration { get; }
+    public bool IsParentTenantAdministration => ParentTenantGrant is not null;
 
-    internal static CkMethodCallerTenantCheckResult Allow(string verdict, bool isParentTenantAdministration) =>
-        new(null, verdict, isParentTenantAdministration);
+    /// <summary>
+    ///     The not yet recorded grant of the parent-tenant administration rule, or <c>null</c> (AB#10955). The host that
+    ///     executes the call records it only after the declared authorization allowed the call.
+    /// </summary>
+    public CkMethodParentTenantGrant? ParentTenantGrant { get; }
+
+    internal static CkMethodCallerTenantCheckResult Allow(string verdict, CkMethodParentTenantGrant? grant) =>
+        new(null, verdict, grant);
 
     internal static CkMethodCallerTenantCheckResult Refuse(CkMethodError error, string verdict) =>
-        new(error, verdict, false);
+        new(error, verdict, null);
 }

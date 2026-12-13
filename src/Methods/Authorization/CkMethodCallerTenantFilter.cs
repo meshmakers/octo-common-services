@@ -1,5 +1,6 @@
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Methods;
 using Meshmakers.Octo.Services.Infrastructure.Configuration;
+using Meshmakers.Octo.Services.Infrastructure.Middleware;
 using Meshmakers.Octo.Services.Infrastructure.Services;
 using Meshmakers.Octo.Services.Infrastructure.TenantGeneration;
 using Microsoft.Extensions.Logging;
@@ -13,8 +14,9 @@ namespace Meshmakers.Octo.Services.Methods.Authorization;
 ///     declared authorization, the idempotency store and the handler. It applies the same rule as the bus host
 ///     (<see cref="ICkMethodCallerTokenValidator" />, <see cref="CkMethodCallerTenantRule" />): the <c>tenant_id</c> claim must
 ///     name the call's tenant; a service token (no <c>sub</c>) may also be on <c>TenantAuthorization:CrossTenantServiceClientIds</c>;
-///     a user token of a parent tenant may call a method of <see cref="CkParentTenantAdministrationMethods" /> on a registered
-///     child tenant (resolved through <see cref="ITenantHierarchyReader" /> when the host registers one; without it the rule is off).
+///     a user token of a parent tenant may call a method that opts in (<c>CkParentTenantAdministrationMethods.IsOptedIn</c>:
+///     the CK key <c>authorization.allowParentTenantAdministration</c>, read through <see cref="ICkMethodAuthorizationDefinitionSource" />,
+///     or the transitional list) on a registered child tenant (resolved through <see cref="ITenantHierarchyReader" /> when the host registers one; without it the rule is off).
 /// </summary>
 /// <remarks>
 ///     <para>
@@ -37,7 +39,9 @@ public sealed class CkMethodCallerTenantFilter(
     ILogger<CkMethodCallerTenantFilter> logger,
     ICkMethodPrincipalProvider? principalProvider = null,
     ITenantGenerationCheck? generationCheck = null,
-    ITenantHierarchyReader? hierarchyReader = null) : ICkMethodInvocationFilter
+    ITenantHierarchyReader? hierarchyReader = null,
+    ICkMethodAuthorizationDefinitionSource? definitionSource = null,
+    TenantAuthorizationMetrics? metrics = null) : ICkMethodInvocationFilter
 {
     /// <inheritdoc />
     public int Order => CkMethodInvocationFilterOrder.CallerTenant;
@@ -55,8 +59,13 @@ public sealed class CkMethodCallerTenantFilter(
         }
 
         var principal = (principalProvider ?? CkMethodPrincipalScope.Instance).GetPrincipal(context);
-        var check = await CkMethodCallerTenantCheck.CheckAsync(principal, request.TenantId, request.MethodId,
-            tenantOptions.Value, hierarchyReader, logger, context.Transport).ConfigureAwait(false);
+        // The definition decides whether the method opts in to parent-tenant administration; it is read only for a
+        // caller of another tenant (the only case the rule looks at it), never changes the refusal and never throws.
+        var definition = definitionSource is not null && IsCallerOfAnotherTenant(principal, request.TenantId)
+            ? definitionSource.Find(request.TenantId, request.CkTypeId, request.MethodId)
+            : null;
+        var check = await CkMethodCallerTenantCheck.CheckAsync(principal, request.TenantId, request.MethodId, definition,
+            tenantOptions.Value, hierarchyReader, logger, context.Transport, metrics).ConfigureAwait(false);
         if (!check.IsRefused)
         {
             // AB#8999: the tenant generation of the caller token, same step and mode as the bus host.
@@ -68,14 +77,18 @@ public sealed class CkMethodCallerTenantFilter(
                     context.CancellationToken).ConfigureAwait(false);
                 if (decision == TenantGenerationDecision.Deny)
                 {
+                    // AB#10955: on the parent-tenant path the answer is the one of a missing right, so it does not tell
+                    // that the target is a child; the log keeps the cause
+                    var reason = check.IsParentTenantAdministration
+                        ? CkMethodAuthorizationErrors.ReasonNotAuthorized
+                        : CkMethodTokenReasons.TenantNotAllowed;
                     logger.LogWarning(
                         "CK method {MethodId} invocation {InvocationId} refused in tenant {TenantId} (transport {Transport}): caller token {Reason} (TenantGeneration)",
-                        request.MethodId, request.InvocationId, request.TenantId, context.Transport,
-                        CkMethodTokenReasons.TenantNotAllowed);
+                        request.MethodId, request.InvocationId, request.TenantId, context.Transport, reason);
                     return CkMethodResponse.Failed(request.InvocationId, string.Empty,
                         CkMethodError.Create(CkMethodErrorCodes.MethodForbidden,
                             (CkMethodErrorParameters.MethodId, request.MethodId),
-                            (CkMethodErrorParameters.Reason, CkMethodTokenReasons.TenantNotAllowed)));
+                            (CkMethodErrorParameters.Reason, reason)));
                 }
 
                 if (decision == TenantGenerationDecision.Unavailable)
@@ -91,7 +104,16 @@ public sealed class CkMethodCallerTenantFilter(
                 }
             }
 
-            return await next(request).ConfigureAwait(false);
+            // AB#10955: the grant is recorded by the authorization filter once the declared authorization allowed the call;
+            // a host without that filter runs no declared authorization, so the call is allowed here and recorded after it
+            context.Facts.ParentTenantGrant = check.ParentTenantGrant;
+            var response = await next(request).ConfigureAwait(false);
+            if (check.ParentTenantGrant is { IsRecorded: false } grant && !context.Facts.AuthorizationEvaluated)
+            {
+                grant.Record();
+            }
+
+            return response;
         }
 
         logger.LogWarning(
@@ -100,4 +122,8 @@ public sealed class CkMethodCallerTenantFilter(
             check.Error.Parameters[CkMethodErrorParameters.Reason], check.Verdict);
         return CkMethodResponse.Failed(request.InvocationId, string.Empty, check.Error);
     }
+
+    private static bool IsCallerOfAnotherTenant(CkMethodPrincipal? principal, string tenantId) =>
+        principal is { IsFromAccessToken: true } &&
+        !string.Equals(principal.TokenTenantId, tenantId, StringComparison.OrdinalIgnoreCase);
 }

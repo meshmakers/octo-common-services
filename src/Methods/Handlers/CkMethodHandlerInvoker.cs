@@ -122,6 +122,7 @@ internal sealed class CkMethodHandlerInvoker(
 
         try
         {
+            CkMethodParentTenantGrant? parentTenantGrant = null;
             if (validateToken && tokenValidator is not null)
             {
                 // Before anything of the request is interpreted: an unauthenticated message learns nothing about the
@@ -137,6 +138,7 @@ internal sealed class CkMethodHandlerInvoker(
                 }
 
                 callerPrincipal = validated;
+                parentTenantGrant = validation.ParentTenantGrant;
             }
 
             // The declared authorization (roles, scopes, allowSelf, default-deny) is enforced here on every path that
@@ -147,7 +149,7 @@ internal sealed class CkMethodHandlerInvoker(
             var decision = definition is null
                 ? CkMethodAuthorizationDecision.Deny(CkMethodDenial.UnknownMethod)
                 : authorizationEvaluator.Evaluate(definition.Authorization, definition.Kind, request.TargetRtId,
-                    callerPrincipal);
+                    callerPrincipal, new CkMethodCallContext(request.TenantId, request.MethodId));
             if (!decision.Allowed)
             {
                 logger.LogInformation(
@@ -156,6 +158,10 @@ internal sealed class CkMethodHandlerInvoker(
                 return CkMethodResponse.Failed(request.InvocationId, instance.InstanceId,
                     CkMethodAuthorizationErrors.Forbidden(request.MethodId));
             }
+
+            // AB#10955: a parent-tenant grant is logged and counted only now, after the token, the tenant generation and the
+            // declared authorization allowed the call
+            parentTenantGrant?.Record();
 
             object parameters;
             try

@@ -121,7 +121,8 @@ Never the tenant id, the user, `sub`, `tenant_gen` or a token value. A unit test
 
 Counter `octo.tenant_auth.decisions` on the same meter (`TenantAuthorizationMetrics`, `src/Infrastructure/Middleware/`)
 counts every decision of the tenant check of `TenantAuthorizationMiddleware` that runs before this one (token tenant
-against route tenant, [tenant-authorization.md](tenant-authorization.md)), next to its log line. The `LogOnly` inventory
+against route tenant, [tenant-authorization.md](tenant-authorization.md)), next to its log line, and every CK method call that
+the parent-tenant administration rule of the method path grants (AB#10955, [parent-tenant-administration.md](parent-tenant-administration.md)). The `LogOnly` inventory
 of the user and the service path can so be read per service, client and endpoint without searching log text. Both
 counters share the `client_id` bounds (`ClientIdLabelBudget`, `MetricLabels`).
 
@@ -132,6 +133,7 @@ counters share the `client_id` bounds (`ClientIdLabelBudget`, `MetricLabels`).
 | `mode` | the mode of that token kind: `UserTokenEnforcement` (`log_only`, `enforce`) or `ServiceTokenEnforcement` (`disabled`, `log_only`, `enforce`) |
 | `client_id` | the token's `client_id`; `unknown` when absent or not printable ASCII / longer than 128 characters; `other` after 1000 distinct values per process (same bounds as `octo.tenant_auth.generation_checks`) |
 | `route` | on `would_deny…` and `denied…` only: the route **template** of the endpoint with a leading slash (e.g. `/{tenantId}/graphql`), never the request path; `unknown` without a route template, `other` when it is longer than 128 characters or not printable ASCII. On every other outcome `any`: allowed requests are the bulk of the traffic, and client × route on them would multiply the series without serving any gate |
+| `transport` | `http` (a decision of the middleware: the tenant-level decision, counted before the endpoint's own authorization) or `method` (a CK method call granted by the parent-tenant administration rule, counted once by the host that executes it and only after the tenant generation and the declared authorization allowed it: outcome `allowed_parent_admin`, token kind `user`, mode `enforce`, route `any`; a refused call counts 0, see [parent-tenant-administration.md](parent-tenant-administration.md)) |
 
 **Series budget.** The OpenTelemetry SDK keeps at most 2000 label combinations per metric by default and folds further
 ones into an overflow series without labels. The counter therefore bounds the whole combination: after 1500 distinct
