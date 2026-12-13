@@ -1,6 +1,6 @@
 ---
 background: true
-description: Parent-tenant administration beyond REST endpoints: the closed CK method list, the per-request predicate of the tenant gate, logs and tests.
+description: Parent-tenant administration beyond REST endpoints: the CK method opt-in key (and the transitional closed list), anyTenantCaller, the per-request predicate of the tenant gate, logs, metrics and tests.
 ---
 
 # Parent-tenant administration of CK methods and shared endpoints
@@ -10,30 +10,53 @@ administer a registered child tenant on marked endpoints. The same administratio
 through an endpoint that also serves tenant content (the asset repository's GraphQL endpoint). This doc describes how the
 rule reaches them without widening anything.
 
-## The closed method list and the caller-tenant rule
+## The method opt-in and the caller-tenant rule
 
 The rule (`src/Methods/Authorization/CkParentTenantAdministrationMethods.cs`,
-`CkMethodCallerTenantRule.EvaluateAsync`, `CkMethodCallerTenantCheck.CheckAsync`, tests
-`tests/Methods.Tests/Authorization/CkParentTenantAdministrationTests.cs` and the REST-vs-method parity matrix
-`ParentTenantAdministrationParityTests.cs`): the method counterpart of the REST rule of `[AllowParentTenantAdministration]`
-(`tenant-authorization.md`). A **user** token (`sub`) issued for tenant P may call a method of the **closed list**
-`CkParentTenantAdministrationMethods` (`System.Bot/TenantRepository.Dump-1`, `.Restore-1`, `.ExportArchiveData-1`,
-`.ImportArchiveData-1`; ordinal match, a new method version is not on it) on tenant C when
+`CkMethodCallerTenantRule.EvaluateAsync`, `CkMethodCallerTenantCheck.CheckAsync`, `CkMethodAuthorizationEvaluator`, tests
+`tests/Methods.Tests/Authorization/CkParentTenantAdministrationTests.cs`, `CkMethodAuthorizationKeysTests.cs` (one test per
+abuse case of AB#10955) and the REST-vs-method parity matrix `ParentTenantAdministrationParityTests.cs`): the method
+counterpart of the REST rule of `[AllowParentTenantAdministration]` (`tenant-authorization.md`).
+
+**Opt-in (AB#10955).** A method opts in through its CK v2 declaration `authorization.allowParentTenantAdministration: true`
+(engine meta model, message 104: only together with a non-empty `roles` list and without `anyTenantCaller`), read from the CK
+cache of the **call** tenant (`ICkMethodAuthorizationDefinitionSource`); an unknown definition does not opt in.
+**Transitional:** the closed list `CkParentTenantAdministrationMethods` (`System.Bot/TenantRepository.Dump-1`, `.Restore-1`,
+`.ExportArchiveData-1`, `.ImportArchiveData-1`; ordinal match) is still honoured (`IsOptedIn` = key OR list) until System.Bot
+declares the key; then the list is deleted. Never add an id. A list entry grants nothing the key would refuse (tested).
+
+A **user** token (`sub`) issued for tenant P may call an opted-in method on tenant C when
 `ITenantHierarchyReader.IsChildTenantAsync(P, C)` is true: one level for an ordinary parent, the whole estate for the system tenant,
 cached and fail-closed (no reader registered, or a reader that throws = refused). The opt-in lives at the method, never on an
 endpoint; every other method keeps the exact match. Service tokens never use it (exact match plus `CrossTenantServiceClientIds`
-as before). The roles stay those the method declares (`TenantManagement`, the equivalent of the REST policy) and are judged on
-the caller's token by the gateway and the host. The tenant generation step checks `tenant_gen` against the **token tenant P**, so a
-P token from before P was recreated is refused on this path as on the own-tenant path. Always enforcing, no switch: the
-`LogOnly`/`Disabled` modes of the HTTP side never apply here. Where it runs: the asset-repo gateway
-(`CheckAsync`, transport label `gateway`), the in-process filter (`CkMethodCallerTenantFilter`, optional `ITenantHierarchyReader`)
-and the bus host (`ICkMethodCallerTokenValidator.ValidateForMethodAsync`, called by the handler host through the
-`ValidateAsync(CkMethodRequest)` extension; the default interface implementation has **no** parent rule, so another implementation
-stays on the exact match). The synchronous `CkMethodCallerTenantCheck.IsRefused` and `ValidateAsync(token, tenant)` without a
-method keep the exact match. Every grant is logged at Information with client (never the `sub`), token tenant, call tenant, method id and the
-place of the check; never the token or the parameters. Operation records of these methods are readable by the parent through
-the asset repository's `runtime.operations` (records of the closed list only); `CkMethodOperationQuery.MethodIds` restricts a
-store query to a method set (an empty set matches nothing).
+as before). Only a **declared role** grants on this path: the evaluator, given the call context
+(`Evaluate(..., CkMethodCallContext(tenantId, methodId))`), refuses a user token of another tenant on its own unless the method
+opts in and the caller holds one of its roles (`CkMethodDenial.ParentTenantAdministrationNotAllowed`); `allowSelf`,
+`anyTenantCaller` and the administrator default never grant there, so a host that skipped the tenant rule still refuses. The
+default interface implementation of the context overload refuses every user token of another tenant. The tenant generation
+step checks `tenant_gen` against the **token tenant P**, so a P token from before P was recreated is refused on this path as on
+the own-tenant path. Always enforcing, no switch: the `LogOnly`/`Disabled` modes of the HTTP side never apply here. Where it
+runs: the asset-repo gateway (`CheckAsync` with the definition, transport label `gateway`), the in-process filter
+(`CkMethodCallerTenantFilter`, optional `ITenantHierarchyReader` and `ICkMethodAuthorizationDefinitionSource`, the definition read
+only for a caller of another tenant), the authorization filter and the bus handler host (evaluator with the call context), and the
+bus host's token validation (`ICkMethodCallerTokenValidator.ValidateForRequestAsync` with the CK type, called through the
+`ValidateAsync(CkMethodRequest)` extension; the default interface implementations fall back to `ValidateForMethodAsync` and then
+to the exact match). The synchronous `CkMethodCallerTenantCheck.IsRefused` and `ValidateAsync(token, tenant)` without a method
+keep the exact match. Every grant is logged at Information with client (never the `sub`), token tenant, call tenant, method id and
+the place of the check; never the token or the parameters. The places that execute the call (in-process filter, bus host) also
+count it in `octo.tenant_auth.decisions` with outcome `allowed_parent_admin` and label `transport=method` (the middleware's
+decisions carry `transport=http`); the gateway's pre-check does not count, so a call counts once. Operation records of these
+methods are readable by the parent through the asset repository's `runtime.operations` (records of the closed list only);
+`CkMethodOperationQuery.MethodIds` restricts a store query to a method set (an empty set matches nothing).
+
+## Any caller of the tenant (`anyTenantCaller`)
+
+`authorization.anyTenantCaller: true` (CK v2, AB#10955; message 104: not together with `roles` or
+`allowParentTenantAdministration`) replaces only the role check, and only for a **user** token (`sub`) mapped from an access
+token whose `tenant_id` is the call tenant: `octo_api` and every declared scope are still required, the caller-tenant rule is
+unchanged, data permissions still filter in the handler. A service token, a principal a service built for its own job and a token
+of another tenant (also a parent's) keep the rules of the declaration (default-deny: administrators only). The evaluator honours
+the key only in the context overload; without the call context the default-deny stays.
 
 ## The per-request predicate of the tenant gate
 

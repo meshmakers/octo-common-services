@@ -86,6 +86,18 @@ public sealed class TenantAuthorizationMetrics : IDisposable
     /// <summary>Label <c>route</c>.</summary>
     public const string RouteTag = "route";
 
+    /// <summary>
+    ///     Tag: where the decision was made — <see cref="HttpTransport" /> (the middleware) or <see cref="MethodTransport" />
+    ///     (a CK method call granted by the parent-tenant administration rule).
+    /// </summary>
+    public const string TransportTag = "transport";
+
+    /// <summary>Transport label of the middleware's decisions.</summary>
+    public const string HttpTransport = "http";
+
+    /// <summary>Transport label of a CK method call (in-process filter or bus host).</summary>
+    public const string MethodTransport = "method";
+
     /// <summary>Value of <c>token_kind</c> for a token with a subject.</summary>
     public const string UserTokenKind = "user";
 
@@ -108,7 +120,7 @@ public sealed class TenantAuthorizationMetrics : IDisposable
     internal const int MaxSeries = 1500;
 
     private readonly ClientIdLabelBudget _clientIds = new(TenantGenerationMetrics.MaxClientIds);
-    private readonly HashSet<(string Outcome, string TokenKind, string Mode, string ClientId, string Route)> _series = [];
+    private readonly HashSet<(string Outcome, string TokenKind, string Mode, string ClientId, string Route, string Transport)> _series = [];
     private readonly Lock _seriesGate = new();
     private readonly int _maxSeries;
     private readonly Counter<long> _decisions;
@@ -125,7 +137,7 @@ public sealed class TenantAuthorizationMetrics : IDisposable
         _maxSeries = maxSeries;
         _meter = new Meter(TenantGenerationMetrics.MeterName);
         _decisions = _meter.CreateCounter<long>(CounterName, "{decision}",
-            "Tenant check decisions of the tenant authorization middleware, by outcome, token kind, mode, client and route");
+            "Tenant check decisions of the tenant authorization middleware and of CK method calls, by outcome, token kind, mode, client, route and transport");
     }
 
     /// <summary>The meter of this instance (tests listen to exactly this one).</summary>
@@ -137,12 +149,21 @@ public sealed class TenantAuthorizationMetrics : IDisposable
     /// <summary>Counts one decision on a user token.</summary>
     public void RecordUserToken(TenantAuthorizationOutcome outcome, UserTokenTenantEnforcementMode mode,
         string? clientId, Endpoint? endpoint) =>
-        Record(outcome, UserTokenKind, ModeLabel(mode), clientId, endpoint);
+        Record(outcome, UserTokenKind, ModeLabel(mode), clientId, endpoint, HttpTransport);
+
+    /// <summary>
+    ///     Counts one CK method call that a user token of a parent tenant may make on a child tenant (parent-tenant
+    ///     administration rule of the method path): outcome <c>allowed_parent_admin</c>, token kind <c>user</c>, mode
+    ///     <c>enforce</c> (the method rule always enforces), route <c>any</c>, transport <c>method</c>.
+    /// </summary>
+    public void RecordMethodParentTenantAdministration(string? clientId) =>
+        Record(TenantAuthorizationOutcome.AllowedParentAdmin, UserTokenKind,
+            ModeLabel(UserTokenTenantEnforcementMode.Enforce), clientId, null, MethodTransport);
 
     /// <summary>Counts one decision on a service token.</summary>
     public void RecordServiceToken(TenantAuthorizationOutcome outcome, ServiceTokenTenantEnforcementMode mode,
         string? clientId, Endpoint? endpoint) =>
-        Record(outcome, ServiceTokenKind, ModeLabel(mode), clientId, endpoint);
+        Record(outcome, ServiceTokenKind, ModeLabel(mode), clientId, endpoint, HttpTransport);
 
     /// <summary>The label value of an outcome.</summary>
     public static string OutcomeLabel(TenantAuthorizationOutcome outcome) => outcome switch
@@ -195,11 +216,11 @@ public sealed class TenantAuthorizationMetrics : IDisposable
     internal string ClientIdLabel(string? clientId) => _clientIds.Label(clientId);
 
     private void Record(TenantAuthorizationOutcome outcome, string tokenKind, string mode, string? clientId,
-        Endpoint? endpoint)
+        Endpoint? endpoint, string transport)
     {
         var refusal = IsRefusal(outcome);
         var series = (Outcome: OutcomeLabel(outcome), TokenKind: tokenKind, Mode: mode, ClientId: ClientIdLabel(clientId),
-            Route: refusal ? RouteLabel(endpoint) : AnyRoute);
+            Route: refusal ? RouteLabel(endpoint) : AnyRoute, Transport: transport);
         if (!WithinBudget(series))
         {
             series = series with
@@ -214,12 +235,14 @@ public sealed class TenantAuthorizationMetrics : IDisposable
             { TokenKindTag, series.TokenKind },
             { ModeTag, series.Mode },
             { ClientIdTag, series.ClientId },
-            { RouteTag, series.Route }
+            { RouteTag, series.Route },
+            { TransportTag, series.Transport }
         });
     }
 
     /// <summary>Whether the combination is known or still fits into the series budget (then it is remembered).</summary>
-    private bool WithinBudget((string Outcome, string TokenKind, string Mode, string ClientId, string Route) series)
+    private bool WithinBudget(
+        (string Outcome, string TokenKind, string Mode, string ClientId, string Route, string Transport) series)
     {
         lock (_seriesGate)
         {

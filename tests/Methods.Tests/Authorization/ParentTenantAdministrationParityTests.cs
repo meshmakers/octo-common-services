@@ -124,7 +124,7 @@ public class ParentTenantAdministrationParityTests
         var evaluator = new CkMethodAuthorizationEvaluator(Options.Create(new CkMethodAuthorizationOptions()));
         var decision = evaluator.Evaluate(
             new CkMethodAuthorizationDto { Roles = [CkParentTenantAdministrationMethods.RequiredRole] },
-            CkMethodKindDto.Static, null, principal);
+            CkMethodKindDto.Static, null, principal, new CkMethodCallContext(c.CallTenant, Dump));
         return decision.Allowed;
     }
 

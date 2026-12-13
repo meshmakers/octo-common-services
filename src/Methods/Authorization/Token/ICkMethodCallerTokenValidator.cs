@@ -100,6 +100,22 @@ public interface ICkMethodCallerTokenValidator
     ValueTask<CkMethodTokenValidationResult> ValidateForMethodAsync(string? accessToken, string expectedTenantId,
         string? methodId, CancellationToken cancellationToken = default) =>
         ValidateAsync(accessToken, expectedTenantId, cancellationToken);
+
+    /// <summary>
+    ///     As <see cref="ValidateForMethodAsync" />, for a host that also knows the CK type of the call: the method opts in to
+    ///     the parent-tenant administration rule when its CK definition (call tenant's CK cache, read through
+    ///     <see cref="ICkMethodAuthorizationDefinitionSource" /> when the host registers one) declares
+    ///     <c>authorization.allowParentTenantAdministration</c>, or during the transition when it is on
+    ///     <see cref="CkParentTenantAdministrationMethods" />. The default implementation ignores the type.
+    /// </summary>
+    /// <param name="accessToken">The raw JWT; <c>null</c> or empty gives <see cref="CkMethodTokenReasons.TokenMissing" />.</param>
+    /// <param name="expectedTenantId">The tenant of the request (<c>CkMethodRequest.TenantId</c>).</param>
+    /// <param name="methodId">The method id of the request (<c>CkMethodRequest.MethodId</c>).</param>
+    /// <param name="ckTypeId">The CK type of the request (<c>CkMethodRequest.CkTypeId</c>).</param>
+    /// <param name="cancellationToken">Cancels the loading of the signing keys.</param>
+    ValueTask<CkMethodTokenValidationResult> ValidateForRequestAsync(string? accessToken, string expectedTenantId,
+        string? methodId, string? ckTypeId, CancellationToken cancellationToken = default) =>
+        ValidateForMethodAsync(accessToken, expectedTenantId, methodId, cancellationToken);
 }
 
 /// <summary>Convenience overloads of <see cref="ICkMethodCallerTokenValidator" />.</summary>
@@ -114,7 +130,7 @@ public static class CkMethodCallerTokenValidatorExtensions
     {
         ArgumentNullException.ThrowIfNull(validator);
         ArgumentNullException.ThrowIfNull(request);
-        return validator.ValidateForMethodAsync(request.CallerAccessToken, request.TenantId, request.MethodId,
-            cancellationToken);
+        return validator.ValidateForRequestAsync(request.CallerAccessToken, request.TenantId, request.MethodId,
+            request.CkTypeId, cancellationToken);
     }
 }

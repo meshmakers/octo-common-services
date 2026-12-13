@@ -147,7 +147,7 @@ internal sealed class CkMethodHandlerInvoker(
             var decision = definition is null
                 ? CkMethodAuthorizationDecision.Deny(CkMethodDenial.UnknownMethod)
                 : authorizationEvaluator.Evaluate(definition.Authorization, definition.Kind, request.TargetRtId,
-                    callerPrincipal);
+                    callerPrincipal, new CkMethodCallContext(request.TenantId, request.MethodId));
             if (!decision.Allowed)
             {
                 logger.LogInformation(

@@ -77,7 +77,7 @@ public class CkParentTenantAdministrationTests
         string methodId, string expected)
     {
         var verdict = await CkMethodCallerTenantRule.EvaluateAsync(user ? "u1" : null, user ? "studio" : "svc",
-            tokenTenant, callTenant, methodId, EnforcingOptions(), new Hierarchy(), NullLogger.Instance, "test");
+            tokenTenant, callTenant, methodId, CkParentTenantAdministrationMethods.Contains(methodId), EnforcingOptions(), new Hierarchy(), NullLogger.Instance, "test");
 
         Assert.True(expected == verdict.ToString(), $"{because}: expected {expected}, got {verdict}");
     }
@@ -87,11 +87,11 @@ public class CkParentTenantAdministrationTests
     {
         var hierarchy = new Hierarchy();
 
-        await CkMethodCallerTenantRule.EvaluateAsync(null, "svc", Parent, Child, Dump, EnforcingOptions(), hierarchy,
+        await CkMethodCallerTenantRule.EvaluateAsync(null, "svc", Parent, Child, Dump, CkParentTenantAdministrationMethods.Contains(Dump), EnforcingOptions(), hierarchy,
             null, "test");
-        await CkMethodCallerTenantRule.EvaluateAsync("u1", null, Parent, Child, OtherMethod, EnforcingOptions(),
+        await CkMethodCallerTenantRule.EvaluateAsync("u1", null, Parent, Child, OtherMethod, CkParentTenantAdministrationMethods.Contains(OtherMethod), EnforcingOptions(),
             hierarchy, null, "test");
-        await CkMethodCallerTenantRule.EvaluateAsync("u1", null, null, Child, Dump, EnforcingOptions(), hierarchy, null,
+        await CkMethodCallerTenantRule.EvaluateAsync("u1", null, null, Child, Dump, CkParentTenantAdministrationMethods.Contains(Dump), EnforcingOptions(), hierarchy, null,
             "test");
 
         Assert.Equal(0, hierarchy.Reads);
@@ -100,9 +100,9 @@ public class CkParentTenantAdministrationTests
     [Fact]
     public async Task EvaluateAsync_WithoutReader_OrWithAFailingReader_Refuses()
     {
-        var withoutReader = await CkMethodCallerTenantRule.EvaluateAsync("u1", null, Parent, Child, Dump,
+        var withoutReader = await CkMethodCallerTenantRule.EvaluateAsync("u1", null, Parent, Child, Dump, CkParentTenantAdministrationMethods.Contains(Dump),
             EnforcingOptions(), null, null, "test");
-        var failingReader = await CkMethodCallerTenantRule.EvaluateAsync("u1", null, Parent, Child, Dump,
+        var failingReader = await CkMethodCallerTenantRule.EvaluateAsync("u1", null, Parent, Child, Dump, CkParentTenantAdministrationMethods.Contains(Dump),
             EnforcingOptions(), new Hierarchy { Throws = true }, NullLogger.Instance, "test");
 
         Assert.Equal(CkMethodCallerTenantVerdict.UserTenantMismatch, withoutReader);
@@ -115,7 +115,7 @@ public class CkParentTenantAdministrationTests
         var logs = new FakeLogCollector();
         var logger = new FakeLogger(logs);
 
-        await CkMethodCallerTenantRule.EvaluateAsync("user-sub-4711", "studio", Parent, Child, Dump,
+        await CkMethodCallerTenantRule.EvaluateAsync("user-sub-4711", "studio", Parent, Child, Dump, CkParentTenantAdministrationMethods.Contains(Dump),
             EnforcingOptions(), new Hierarchy(), logger, "gateway");
 
         var record = Assert.Single(logs.GetSnapshot());
@@ -138,7 +138,7 @@ public class CkParentTenantAdministrationTests
         var logs = new FakeLogCollector();
         var logger = new FakeLogger(logs);
 
-        await CkMethodCallerTenantRule.EvaluateAsync("user-sub-4711", clientId, Parent, Child, Dump,
+        await CkMethodCallerTenantRule.EvaluateAsync("user-sub-4711", clientId, Parent, Child, Dump, CkParentTenantAdministrationMethods.Contains(Dump),
             EnforcingOptions(), new Hierarchy(), logger, "gateway");
 
         var record = Assert.Single(logs.GetSnapshot());

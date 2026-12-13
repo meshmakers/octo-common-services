@@ -184,7 +184,9 @@ internal sealed class ValidatorFixture : IDisposable
 {
     public ValidatorFixture(CkMethodTokenOptions? options = null, TenantAuthorizationOptions? tenantOptions = null,
         Meshmakers.Octo.Services.Infrastructure.TenantGeneration.ITenantGenerationCheck? generationCheck = null,
-        Meshmakers.Octo.Services.Infrastructure.Services.ITenantHierarchyReader? hierarchyReader = null)
+        Meshmakers.Octo.Services.Infrastructure.Services.ITenantHierarchyReader? hierarchyReader = null,
+        ICkMethodAuthorizationDefinitionSource? definitionSource = null,
+        Meshmakers.Octo.Services.Infrastructure.Middleware.TenantAuthorizationMetrics? metrics = null)
     {
         Key = new TestKey("key-1");
         Identity = new FakeIdentityHandler(Key);
@@ -194,7 +196,7 @@ internal sealed class ValidatorFixture : IDisposable
         Validator = new CkMethodCallerTokenValidator(Microsoft.Extensions.Options.Options.Create(Options),
             Microsoft.Extensions.Options.Options.Create(tenantOptions ?? new TenantAuthorizationOptions()),
             new FakeHttpClientFactory(Identity), new FakeLogger<CkMethodCallerTokenValidator>(Logs), Time, generationCheck,
-            hierarchyReader);
+            hierarchyReader, definitionSource, metrics);
     }
 
     /// <summary>Drives the key cache only; the lifetime check of the tokens uses the system clock.</summary>

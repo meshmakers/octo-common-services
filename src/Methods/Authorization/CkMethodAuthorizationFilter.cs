@@ -38,7 +38,7 @@ public sealed class CkMethodAuthorizationFilter(
         var decision = definition == null
             ? CkMethodAuthorizationDecision.Deny(CkMethodDenial.UnknownMethod)
             : evaluator.Evaluate(definition.Authorization, definition.Kind, request.TargetRtId,
-                principalProvider.GetPrincipal(context));
+                principalProvider.GetPrincipal(context), new CkMethodCallContext(request.TenantId, request.MethodId));
 
         if (decision.Allowed)
         {

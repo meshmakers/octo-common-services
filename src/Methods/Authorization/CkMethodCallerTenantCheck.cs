@@ -1,6 +1,8 @@
 using System.Diagnostics.CodeAnalysis;
+using Meshmakers.Octo.ConstructionKit.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Methods;
 using Meshmakers.Octo.Services.Infrastructure.Configuration;
+using Meshmakers.Octo.Services.Infrastructure.Middleware;
 using Meshmakers.Octo.Services.Infrastructure.Services;
 using Microsoft.Extensions.Logging;
 
@@ -29,9 +31,29 @@ public static class CkMethodCallerTenantCheck
     /// <param name="hierarchyReader">The cached tenant hierarchy; <c>null</c> = no parent-tenant rule.</param>
     /// <param name="logger">Logs a parent-tenant grant at Information; <c>null</c> = not logged.</param>
     /// <param name="transport">Names the place of the check in the grant log.</param>
-    public static async ValueTask<CkMethodCallerTenantCheckResult> CheckAsync(CkMethodPrincipal? principal,
+    public static ValueTask<CkMethodCallerTenantCheckResult> CheckAsync(CkMethodPrincipal? principal,
         string callTenantId, string methodId, TenantAuthorizationOptions tenantOptions,
-        ITenantHierarchyReader? hierarchyReader, ILogger? logger, string transport)
+        ITenantHierarchyReader? hierarchyReader, ILogger? logger, string transport) =>
+        CheckAsync(principal, callTenantId, methodId, null, tenantOptions, hierarchyReader, logger, transport, null);
+
+    /// <summary>
+    ///     The check with the parent-tenant administration rule for a host that knows the CK definition of the called method:
+    ///     the method opts in when <paramref name="definition" /> declares <c>authorization.allowParentTenantAdministration</c>
+    ///     (or, during the transition, when it is on <see cref="CkParentTenantAdministrationMethods" />). Otherwise as
+    ///     <see cref="CheckAsync(CkMethodPrincipal?, string, string, TenantAuthorizationOptions, ITenantHierarchyReader?, ILogger?, string)" />.
+    /// </summary>
+    /// <param name="principal">The caller.</param>
+    /// <param name="callTenantId">The tenant of the call (route tenant).</param>
+    /// <param name="methodId">The method id, named in the refusal.</param>
+    /// <param name="definition">The definition of the called method from the call tenant's CK cache; <c>null</c> = unknown.</param>
+    /// <param name="tenantOptions">The cross-tenant allow-list of service clients.</param>
+    /// <param name="hierarchyReader">The cached tenant hierarchy; <c>null</c> = no parent-tenant rule.</param>
+    /// <param name="logger">Logs a parent-tenant grant at Information; <c>null</c> = not logged.</param>
+    /// <param name="transport">Names the place of the check in the grant log.</param>
+    /// <param name="metrics">Counts a parent-tenant grant; pass it only where the call is executed.</param>
+    public static async ValueTask<CkMethodCallerTenantCheckResult> CheckAsync(CkMethodPrincipal? principal,
+        string callTenantId, string methodId, CkMethodDto? definition, TenantAuthorizationOptions tenantOptions,
+        ITenantHierarchyReader? hierarchyReader, ILogger? logger, string transport, TenantAuthorizationMetrics? metrics)
     {
         ArgumentNullException.ThrowIfNull(tenantOptions);
         if (principal is not { IsFromAccessToken: true })
@@ -41,8 +63,9 @@ public static class CkMethodCallerTenantCheck
 
         // the client of a user token sits in TokenClientId (ClientId stays null for users); the rule only logs it for users
         var result = await CkMethodCallerTenantRule.EvaluateAsync(principal.SubjectId,
-            principal.TokenClientId ?? principal.ClientId, principal.TokenTenantId, callTenantId, methodId, tenantOptions,
-            hierarchyReader, logger, transport)
+            principal.TokenClientId ?? principal.ClientId, principal.TokenTenantId, callTenantId, methodId,
+            CkParentTenantAdministrationMethods.IsOptedIn(methodId, definition), tenantOptions, hierarchyReader, logger,
+            transport, metrics)
             .ConfigureAwait(false);
         return result.IsAllowed()
             ? CkMethodCallerTenantCheckResult.Allow(result.ToString(),
@@ -97,7 +120,7 @@ public static class CkMethodCallerTenantCheck
     }
 }
 
-/// <summary>The outcome of <see cref="CkMethodCallerTenantCheck.CheckAsync" />.</summary>
+/// <summary>The outcome of <c>CkMethodCallerTenantCheck.CheckAsync</c>.</summary>
 public sealed class CkMethodCallerTenantCheckResult
 {
     private CkMethodCallerTenantCheckResult(CkMethodError? error, string verdict, bool isParentTenantAdministration)

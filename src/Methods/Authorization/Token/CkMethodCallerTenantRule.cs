@@ -1,5 +1,6 @@
 using Meshmakers.Octo.Runtime.Contracts;
 using Meshmakers.Octo.Services.Infrastructure.Configuration;
+using Meshmakers.Octo.Services.Infrastructure.Middleware;
 using Meshmakers.Octo.Services.Infrastructure.Services;
 using Meshmakers.Octo.Services.Infrastructure.TenantGeneration;
 using Microsoft.Extensions.Logging;
@@ -38,9 +39,10 @@ internal enum CkMethodCallerTenantVerdict
 ///     never apply.
 ///     <para>
 ///         <b>Parent-tenant administration.</b> <see cref="EvaluateAsync" /> adds the one widening the HTTP side has on endpoints
-///         marked <c>[AllowParentTenantAdministration]</c>, scoped to the closed method list
-///         <see cref="CkParentTenantAdministrationMethods" />: a <b>user</b> token (with <c>sub</c>) issued for tenant P may call
-///         a method of that list on tenant C when <c>ITenantHierarchyReader.IsChildTenantAsync(P, C)</c> is true (one level for an
+///         marked <c>[AllowParentTenantAdministration]</c>, scoped to the methods that opt in
+///         (<c>CkParentTenantAdministrationMethods.IsOptedIn</c>: the CK key
+///         <c>authorization.allowParentTenantAdministration</c>, or the transitional closed list): a <b>user</b> token (with
+///         <c>sub</c>) issued for tenant P may call such a method on tenant C when <c>ITenantHierarchyReader.IsChildTenantAsync(P, C)</c> is true (one level for an
 ///         ordinary parent, the whole estate for the system tenant; cached, fail-closed). Every other method, every service token
 ///         and every caller without a hierarchy reader keeps the exact match of <see cref="Evaluate" />. The grant is logged at
 ///         Information (subject, client, token tenant, call tenant, method id; never the token or the parameters). The tenant
@@ -87,8 +89,8 @@ internal static class CkMethodCallerTenantRule
     /// <summary>
     ///     <see cref="Evaluate" /> plus the parent-tenant administration rule: a user token that <see cref="Evaluate" /> refuses
     ///     with <see cref="CkMethodCallerTenantVerdict.UserTenantMismatch" /> is allowed
-    ///     (<see cref="CkMethodCallerTenantVerdict.AllowedAsParentTenantAdministrator" />) when <paramref name="methodId" /> is on
-    ///     <see cref="CkParentTenantAdministrationMethods" />, the token carries a <c>tenant_id</c> and
+    ///     (<see cref="CkMethodCallerTenantVerdict.AllowedAsParentTenantAdministrator" />) when the method opts in
+    ///     (<paramref name="methodOptsIn" />), the token carries a <c>tenant_id</c> and
     ///     <paramref name="hierarchyReader" /> answers that the call tenant is a child of it. Without a reader the rule is off
     ///     (fail-closed). The grant is logged at Information when <paramref name="logger" /> is given.
     /// </summary>
@@ -97,20 +99,30 @@ internal static class CkMethodCallerTenantRule
     /// <param name="tokenTenantId">The <c>tenant_id</c> claim.</param>
     /// <param name="callTenantId">The tenant of the call.</param>
     /// <param name="methodId">The qualified, version-less method id of the call.</param>
+    /// <param name="methodOptsIn">
+    ///     <c>true</c> when the called method opts in to the rule (<c>CkParentTenantAdministrationMethods.IsOptedIn</c>:
+    ///     its CK definition declares <c>allowParentTenantAdministration</c>, or it is on the transitional list).
+    /// </param>
     /// <param name="tenantOptions">The cross-tenant allow-list.</param>
     /// <param name="hierarchyReader">The cached hierarchy reader; <c>null</c> = no parent-tenant rule.</param>
     /// <param name="logger">Logs the grant; <c>null</c> = not logged.</param>
     /// <param name="transport">Names the place of the check in the log (gateway, in-process, bus).</param>
+    /// <param name="metrics">
+    ///     Counts the grant (<c>octo.tenant_auth.decisions</c>, outcome <c>allowed_parent_admin</c>, transport <c>method</c>);
+    ///     passed by the places that execute the call (in-process filter, bus host), not by the gateway's pre-check, so a call
+    ///     counts once.
+    /// </param>
     public static async ValueTask<CkMethodCallerTenantVerdict> EvaluateAsync(string? subjectId, string? clientId,
-        string? tokenTenantId, string callTenantId, string? methodId, TenantAuthorizationOptions tenantOptions,
-        ITenantHierarchyReader? hierarchyReader, ILogger? logger, string transport)
+        string? tokenTenantId, string callTenantId, string? methodId, bool methodOptsIn,
+        TenantAuthorizationOptions tenantOptions, ITenantHierarchyReader? hierarchyReader, ILogger? logger,
+        string transport, TenantAuthorizationMetrics? metrics = null)
     {
         var verdict = Evaluate(subjectId, clientId, tokenTenantId, callTenantId, tenantOptions);
         if (verdict != CkMethodCallerTenantVerdict.UserTenantMismatch ||
             hierarchyReader is null ||
             string.IsNullOrEmpty(tokenTenantId) ||
             string.IsNullOrEmpty(callTenantId) ||
-            !CkParentTenantAdministrationMethods.Contains(methodId))
+            !methodOptsIn)
         {
             return verdict;
         }
@@ -140,6 +152,7 @@ internal static class CkMethodCallerTenantRule
             "User token of client '{ClientId}' was issued for tenant '{TokenTenantId}' and calls CK method " +
             "{MethodId} on its child tenant '{CallTenantId}' ({Transport}); allowed by the parent-tenant administration rule",
             RtLoggableCaller.ClientName(clientId), tokenTenantId, methodId, callTenantId, transport);
+        metrics?.RecordMethodParentTenantAdministration(clientId);
         return CkMethodCallerTenantVerdict.AllowedAsParentTenantAdministrator;
     }
 
