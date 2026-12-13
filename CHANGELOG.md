@@ -14,6 +14,12 @@ entries are grouped by work item until a release assigns the version.
   default `false`): set by `FromClaimsPrincipal` for a token with `act` or `amr` `delegation`/`impersonation`, so a
   method handler can pass the caller's principal kind on as the REST import does. Additive: a new message type and
   queue, a new property. Merge order: this package first, then the asset repository (consumer) and the bot (client).
+  `CkImportPreCheckResponse.UpdateSet` / `Blockers` (`CkImportUpgradeBlocker`, the members of the REST refusal's
+  `blockers`) and `RefuseUpgradeBlocked`: a `CK_UPGRADE_BLOCKED` answer carries the blockers in structured form, so the
+  method callers print the same list as after a REST refusal. Additive; an older answer reads as empty lists.
+  `CkImportPreCheckResponse.FileName` / `CompileErrors` / `CompileWarnings` (`CkImportCompileFinding`, the members of
+  the REST refusal's `errors`/`warnings`) and `RefuseCompileFailed`: a `CK_MODEL_COMPILE_FAILED` answer carries every
+  compile finding in structured form. Additive; an older answer reads as empty lists.
 
 - **AB#10592** — `ImportRtCommandRequest.InitiatedByClientId` (optional, `string?`): the `client_id` of the caller's token,
   as the export requests already carry it. The bot passes it to the engine (`RtImportCallerContext.ClientId`), so the
