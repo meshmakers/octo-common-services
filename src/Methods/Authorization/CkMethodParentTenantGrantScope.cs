@@ -2,9 +2,9 @@ namespace Meshmakers.Octo.Services.Methods.Authorization;
 
 /// <summary>
 ///     Hands the not yet recorded parent-tenant grant of an in-process call from the caller-tenant filter to the in-process
-///     transport, which passes it to the handler invoker. The invoker records it once its declared authorization allowed the
-///     call, so a host that runs no <see cref="CkMethodAuthorizationFilter" /> still records a grant only after the evaluator
-///     granted it, and never for a call that a later filter or the evaluator refused.
+///     transport, which passes it to the handler invoker. The invoker records it right before the handler runs, after every
+///     filter (authorization, idempotency) and its own evaluator allowed the call, so no host records a grant for a call that a
+///     later filter, the evaluator, the parameter validation or the entry guard refused.
 /// </summary>
 /// <remarks>
 ///     The scope flows with the async call chain of one invocation (like <see cref="CkMethodPrincipalScope" />); the

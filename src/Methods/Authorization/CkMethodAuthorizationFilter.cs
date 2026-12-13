@@ -42,8 +42,8 @@ public sealed class CkMethodAuthorizationFilter(
 
         if (decision.Allowed)
         {
-            // A parent-tenant grant is logged and counted only now, after the scopes and roles allowed the call
-            context.Facts.ParentTenantGrant?.Record();
+            // A parent-tenant grant is not recorded here: the idempotency filter, the transport and the handler invoker's own
+            // evaluator may still refuse the call; the invoker records it right before the handler runs
             return next(request);
         }
 

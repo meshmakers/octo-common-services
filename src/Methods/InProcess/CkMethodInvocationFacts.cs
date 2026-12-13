@@ -78,9 +78,9 @@ public sealed class CkMethodInvocationFacts
     public IReadOnlyList<CkMethodParametersFingerprint> AlternateParametersFingerprints { get; internal set; } = [];
 
     /// <summary>
-    ///     The not yet recorded grant of the parent-tenant administration rule, set by the caller-tenant filter (band 150)
-    ///     and recorded by the authorization filter (band 200) once the declared authorization allowed the call (without
-    ///     that filter, by the in-process handler invoker after its own evaluation). <c>null</c> when the call is not a
+    ///     The not yet recorded grant of the parent-tenant administration rule, set by the caller-tenant filter (band 150).
+    ///     Informational for other filters: no filter records it; the in-process handler invoker records it right before the
+    ///     handler runs, after every filter and its own evaluator allowed the call. <c>null</c> when the call is not a
     ///     parent-tenant call. Read-only for other filters.
     /// </summary>
     public Authorization.CkMethodParentTenantGrant? ParentTenantGrant { get; internal set; }

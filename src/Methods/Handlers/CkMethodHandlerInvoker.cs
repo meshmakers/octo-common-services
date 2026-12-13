@@ -44,8 +44,8 @@ internal sealed class CkMethodHandlerInvoker(
     /// <param name="callerPrincipal">The principal the calling process established.</param>
     /// <param name="cancellationToken">The caller's token.</param>
     /// <param name="parentTenantGrant">
-    ///     The not yet recorded grant of the caller-tenant filter, or <c>null</c>. Recorded only after the declared
-    ///     authorization allowed the call (a no-op when the authorization filter recorded it already).
+    ///     The not yet recorded grant of the caller-tenant filter, or <c>null</c>. Recorded right before the handler runs,
+    ///     after the declared authorization, the parameter validation and the entry guard allowed the call.
     /// </param>
     internal Task<CkMethodResponse> InvokeInProcessAsync(CkMethodRequest request, CkMethodPrincipal? callerPrincipal,
         CancellationToken cancellationToken = default, CkMethodParentTenantGrant? parentTenantGrant = null) =>
@@ -166,11 +166,6 @@ internal sealed class CkMethodHandlerInvoker(
                     CkMethodAuthorizationErrors.Forbidden(request.MethodId));
             }
 
-            // A parent-tenant grant is logged and counted only now, after the token, the tenant generation and the declared
-            // authorization allowed the call. A handler that fails afterwards does not undo it: the grant was decided and the
-            // handler ran with it, so the audit line stays.
-            parentTenantGrant?.Record();
-
             object parameters;
             try
             {
@@ -203,6 +198,12 @@ internal sealed class CkMethodHandlerInvoker(
                 }
 
                 var handler = scope.ServiceProvider.GetRequiredService(registration.HandlerType);
+
+                // A parent-tenant grant is logged and counted only now, right before the handler runs: after the token, the
+                // tenant generation, every pipeline filter (idempotency included), the declared authorization, the parameter
+                // validation and the entry guard allowed the call. This invoker is the only place that records it, on both
+                // transports. A handler that fails afterwards does not undo it: it ran with the parent's right.
+                parentTenantGrant?.Record();
 
                 CkMethodAdapterOutcome outcome;
                 try

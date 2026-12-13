@@ -51,8 +51,8 @@ internal enum CkMethodCallerTenantVerdict
 ///         <b>Grant line and metric only for an actual grant.</b> The rule itself neither logs nor counts a grant:
 ///         the transports hold a <see cref="CkMethodParentTenantGrant" /> and record it (the Information line of the parent-tenant
 ///         rule and <c>octo.tenant_auth.decisions</c> outcome <c>allowed_parent_admin</c>, transport <c>method</c>) only after
-///         every later check allowed the call: in-process after the declared authorization (<c>CkMethodAuthorizationFilter</c>; in a host without it, the
-///         in-process <c>CkMethodHandlerInvoker</c> after its own evaluator),
+///         every later check allowed the call: in-process by the <c>CkMethodHandlerInvoker</c> right before the handler runs (after every filter and
+///         its own evaluator),
 ///         on the bus after the tenant generation check and the declared authorization (<c>CkMethodHandlerInvoker</c>). A
 ///         refused call writes only its refusal.
 ///     </para>

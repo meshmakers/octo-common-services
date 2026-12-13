@@ -20,11 +20,11 @@ namespace Meshmakers.Octo.Services.Methods.Tests.Authorization;
 ///     <list type="bullet">
 ///         <item>
 ///             The Information line of the rule and the count of <c>octo.tenant_auth.decisions</c> outcome
-///             <c>allowed_parent_admin</c> are written only when an evaluator of the declared authorization granted the call:
-///             in-process by the authorization filter or, in a host without it, by the in-process handler invoker; on the bus
-///             by the invoker after the token, the tenant generation and the declared authorization. The caller-tenant filter
-///             never records. A refused call writes 0 lines and counts 0, however the host registered the filters; a real grant
-///             writes exactly 1 line and counts exactly 1, also when the handler fails afterwards.
+///             <c>allowed_parent_admin</c> are written only by the handler invoker, right before the handler runs: in-process
+///             after every filter (caller tenant, authorization, idempotency) and the invoker's own evaluator, on the bus after
+///             the token, the tenant generation and the declared authorization. No filter records. A refused call (by any filter,
+///             the evaluator or the parameter validation) writes 0 lines and counts 0, however the host registered the filters;
+///             a real grant writes exactly 1 line and counts exactly 1, also when the handler fails afterwards.
 ///         </item>
 ///         <item>
 ///             A refused parent-tenant call on an opted-in method gets the answer a home-tenant caller without the right
@@ -105,90 +105,39 @@ public class ParentTenantGrantRecordingTests
         }
     }
 
-    [Fact]
-    public async Task InProcess_TheCallerTenantFilterNeverRecords_ALaterRefusalWritesNothing()
+    // ---------------------------------------------------------------- in-process, every host registration
+
+    public static TheoryData<string, bool, bool, int?, bool, bool, int, string?> HostCases => new()
     {
-        // no evaluator behind the caller-tenant filter: whatever answers (here a refusal), the filter records no grant
-        using var metrics = new TenantAuthorizationMetrics();
-        using var listener = new GrantListener();
-        var logs = new FakeLogCollector();
-
-        var (response, calls) = await InvokeInProcessAsync(User(Parent, clientId: "no-evaluator-client"), Child, logs,
-            metrics, withAuthorizationFilter: false,
-            handler: r => CkMethodResponse.Failed(r.InvocationId, "h", CkMethodAuthorizationErrors.Forbidden(r.MethodId)));
-
-        Assert.Equal(CkMethodErrorCodes.MethodForbidden, response.Error!.Code);
-        Assert.Equal(1, calls);
-        Assert.Empty(GrantLines(logs));
-        Assert.Equal(0, listener.Count("no-evaluator-client"));
-    }
-
-    // ---------------------------------------------------------------- in-process host without the authorization filter
-
-    public static TheoryData<string, bool, bool, bool, int, string?> HostWithoutAuthorizationFilterCases => new()
-    {
-        // because, role, refusing filter, handler throws, expected grants, expected error code
-        { "role, handler succeeds: the invoker's evaluator grants", true, false, false, 1, null },
-        { "no role: the invoker's evaluator refuses", false, false, false, 0, CkMethodErrorCodes.MethodForbidden },
-        { "role, a later filter refuses", true, true, false, 0, CkMethodErrorCodes.MethodForbidden },
-        { "role, the handler throws after the grant", true, false, true, 1, CkMethodErrorCodes.MethodHandlerFailed }
+        // because, authorization filter, role, refusing filter band, invalid parameters, handler throws, grants, error code
+        { "no authorization filter, role: the invoker's evaluator grants", false, true, null, false, false, 1, null },
+        { "no authorization filter, no role: the invoker's evaluator refuses", false, false, null, false, false, 0, CkMethodErrorCodes.MethodForbidden },
+        { "no authorization filter, a filter at band 160 refuses", false, true, 160, false, false, 0, CkMethodErrorCodes.MethodForbidden },
+        { "no authorization filter, the handler throws after the grant", false, true, null, false, true, 1, CkMethodErrorCodes.MethodHandlerFailed },
+        { "authorization filter, role: granted once, not twice", true, true, null, false, false, 1, null },
+        { "authorization filter, a filter at band 250 refuses", true, true, 250, false, false, 0, CkMethodErrorCodes.MethodForbidden },
+        { "authorization filter, the idempotency band answers without executing", true, true, CkMethodInvocationFilterOrder.Idempotency, false, false, 0, CkMethodErrorCodes.MethodForbidden },
+        { "authorization filter, invalid parameters", true, true, null, true, false, 0, CkMethodErrorCodes.MethodValidationFailed },
+        { "authorization filter, the handler throws after the grant", true, true, null, false, true, 1, CkMethodErrorCodes.MethodHandlerFailed }
     };
 
     [Theory]
-    [MemberData(nameof(HostWithoutAuthorizationFilterCases))]
-    public async Task InProcess_HostWithoutAuthorizationFilter_RecordsOnlyWhatTheInvokersEvaluatorGranted(string because,
-        bool role, bool refusingFilter, bool handlerThrows, int expectedGrants, string? expectedError)
+    [MemberData(nameof(HostCases))]
+    public async Task InProcess_EveryHostRegistration_RecordsOnlyACallThatReachedTheHandler(string because,
+        bool authorizationFilter, bool role, int? refusingBand, bool invalidParameters, bool handlerThrows,
+        int expectedGrants, string? expectedError)
     {
         using var metrics = new TenantAuthorizationMetrics();
         using var listener = new GrantListener();
         var logs = new FakeLogCollector();
-        var filters = new List<ICkMethodInvocationFilter> { CallerFilter(logs, metrics) };
-        if (refusingFilter)
-        {
-            filters.Add(new RefusingFilter());
-        }
-
-        var handler = handlerThrows
-            ? new ChangePasswordHandler((_, _) => throw new InvalidOperationException("handler failed"))
-            : new ChangePasswordHandler();
-        var fixture = InProcessFixture.With(handler, KeyDefinition(), TestData.MethodId, [.. filters]);
-
-        CkMethodResponse response;
-        using (CkMethodPrincipalScope.Begin(User(Parent, role, clientId: "host-client")))
-        {
-            response = await fixture.Transport.InvokeAsync(TestData.Request(fixture.InSeconds(30), Child), Ct);
-        }
+        var (response, calls) = await InvokeInProcessAsync(User(Parent, role, clientId: "host-client"), Child, logs,
+            metrics, authorizationFilter, refusingBand: refusingBand, handlerThrows: handlerThrows,
+            parametersJson: invalidParameters ? "{\"currentPassword\":\"x\"}" : null);
 
         Assert.True(expectedError == response.Error?.Code, $"{because}: expected {expectedError}, got {response.Error?.Code}");
-        Assert.Equal(refusingFilter || !role ? 0 : 1, handler.Calls);
-        Assert.Equal(expectedGrants, GrantLines(logs).Count);
-        Assert.Equal(expectedGrants, listener.Count("host-client"));
-    }
-
-    [Fact]
-    public async Task InProcess_AuthorizationFilterAndInvoker_RecordTheGrantExactlyOnce()
-    {
-        using var metrics = new TenantAuthorizationMetrics();
-        using var listener = new GrantListener();
-        var logs = new FakeLogCollector();
-        var source = new KeyDefinitionSource(KeyDefinition());
-        var authorizationFilter = new CkMethodAuthorizationFilter(CkMethodPrincipalScope.Instance,
-            new CkMethodAuthorizationEvaluator(Options.Create(new CkMethodAuthorizationOptions())), source,
-            new FakeLogger<CkMethodAuthorizationFilter>(logs));
-        var handler = new ChangePasswordHandler();
-        var fixture = InProcessFixture.With(handler, KeyDefinition(), TestData.MethodId, CallerFilter(logs, metrics),
-            authorizationFilter);
-
-        CkMethodResponse response;
-        using (CkMethodPrincipalScope.Begin(User(Parent, clientId: "both-client")))
-        {
-            response = await fixture.Transport.InvokeAsync(TestData.Request(fixture.InSeconds(30), Child), Ct);
-        }
-
-        Assert.True(response.Success);
-        Assert.Equal(1, handler.Calls);
-        Assert.Single(GrantLines(logs));
-        Assert.Equal(1, listener.Count("both-client"));
+        Assert.Equal(expectedError is null || handlerThrows ? 1 : 0, calls);
+        Assert.True(expectedGrants == GrantLines(logs).Count, $"{because}: grant lines");
+        Assert.True(expectedGrants == listener.Count("host-client"), $"{because}: grant counts");
     }
 
     // ---------------------------------------------------------------- bus (validator, then invoker)
@@ -243,45 +192,47 @@ public class ParentTenantGrantRecordingTests
 
     // ---------------------------------------------------------------- helpers
 
-    private static CkMethodCallerTenantFilter CallerFilter(FakeLogCollector logs, TenantAuthorizationMetrics metrics)
-    {
-        var options = EnforcingOptions();
-        return new CkMethodCallerTenantFilter(Options.Create(options), new FakeLogger<CkMethodCallerTenantFilter>(logs),
-            generationCheck: GenerationCheck(options), hierarchyReader: new Hierarchy(),
-            definitionSource: new KeyDefinitionSource(KeyDefinition()), metrics: metrics);
-    }
-
     private static async Task<(CkMethodResponse Response, int HandlerCalls)> InvokeInProcessAsync(
         CkMethodPrincipal principal, string callTenant, FakeLogCollector logs, TenantAuthorizationMetrics? metrics,
-        bool withAuthorizationFilter, Hierarchy? hierarchy = null, Func<CkMethodRequest, CkMethodResponse>? handler = null)
+        bool withAuthorizationFilter, Hierarchy? hierarchy = null, int? refusingBand = null, bool handlerThrows = false,
+        string? parametersJson = null)
     {
+        // the real in-process transport and handler invoker behind the filters of the host
         var options = EnforcingOptions();
         var source = new KeyDefinitionSource(KeyDefinition());
-        var callerFilter = new CkMethodCallerTenantFilter(Options.Create(options),
-            new FakeLogger<CkMethodCallerTenantFilter>(logs), generationCheck: GenerationCheck(options),
-            hierarchyReader: hierarchy ?? new Hierarchy(), definitionSource: source, metrics: metrics);
-        var authorizationFilter = new CkMethodAuthorizationFilter(CkMethodPrincipalScope.Instance,
-            new CkMethodAuthorizationEvaluator(Options.Create(new CkMethodAuthorizationOptions())), source,
-            new FakeLogger<CkMethodAuthorizationFilter>(logs));
-        var request = TestData.Request(DateTime.UtcNow.AddSeconds(30), callTenant);
-        var context = new CkMethodInvocationContext(CkMethodTransportNames.InProcess, request, Ct);
-        var calls = 0;
-
-        Task<CkMethodResponse> Handler(CkMethodRequest r)
+        var filters = new List<ICkMethodInvocationFilter>
         {
-            calls++;
-            return Task.FromResult(handler?.Invoke(r) ?? CkMethodResponse.Succeeded(r.InvocationId, "h", "null"));
+            new CkMethodCallerTenantFilter(Options.Create(options), new FakeLogger<CkMethodCallerTenantFilter>(logs),
+                generationCheck: GenerationCheck(options), hierarchyReader: hierarchy ?? new Hierarchy(),
+                definitionSource: source, metrics: metrics)
+        };
+        if (withAuthorizationFilter)
+        {
+            filters.Add(new CkMethodAuthorizationFilter(CkMethodPrincipalScope.Instance,
+                new CkMethodAuthorizationEvaluator(Options.Create(new CkMethodAuthorizationOptions())), source,
+                new FakeLogger<CkMethodAuthorizationFilter>(logs)));
         }
 
-        CkMethodResponse response;
+        if (refusingBand is { } band)
+        {
+            filters.Add(new RefusingFilter(band));
+        }
+
+        var handler = handlerThrows
+            ? new ChangePasswordHandler((_, _) => throw new InvalidOperationException("handler failed"))
+            : new ChangePasswordHandler();
+        var fixture = InProcessFixture.With(handler, KeyDefinition(), TestData.MethodId, [.. filters]);
+        var request = TestData.Request(fixture.InSeconds(30), callTenant);
+        if (parametersJson is not null)
+        {
+            request = request with { ParametersJson = parametersJson };
+        }
+
         using (CkMethodPrincipalScope.Begin(principal))
         {
-            response = await callerFilter.InvokeAsync(context, withAuthorizationFilter
-                ? r => authorizationFilter.InvokeAsync(context with { Request = r }, Handler)
-                : Handler);
+            var response = await fixture.Transport.InvokeAsync(request, Ct);
+            return (response, handler.Calls);
         }
-
-        return (response, calls);
     }
 
     private static async Task<(CkMethodResponse Response, ChangePasswordHandler Handler, FakeLogCollector ValidatorLogs)>
@@ -329,10 +280,10 @@ public class ParentTenantGrantRecordingTests
     private static List<string> GrantLines(FakeLogCollector logs) =>
         logs.GetSnapshot().Select(r => r.Message).Where(m => m.Contains(GrantLine, StringComparison.Ordinal)).ToList();
 
-    /// <summary>A filter between the caller-tenant filter and the transport that refuses every call.</summary>
-    private sealed class RefusingFilter : ICkMethodInvocationFilter
+    /// <summary>A filter at <paramref name="order" /> that answers every call without calling the transport.</summary>
+    private sealed class RefusingFilter(int order) : ICkMethodInvocationFilter
     {
-        public int Order => CkMethodInvocationFilterOrder.CallerTenant + 10;
+        public int Order => order;
 
         public Task<CkMethodResponse> InvokeAsync(CkMethodInvocationContext context, CkMethodInvocationDelegate next) =>
             Task.FromResult(CkMethodResponse.Failed(context.Request.InvocationId, string.Empty,

@@ -56,15 +56,15 @@ every later check allowed the call:
 
 | Transport | Where the grant is recorded | Checks that run before it |
 |---|---|---|
-| in-process | `CkMethodAuthorizationFilter` (band 200), right before `next` (`CkMethodInvocationFacts.ParentTenantGrant`); a host without that filter: the in-process `CkMethodHandlerInvoker`, after its own evaluator allowed the call (handed over by `CkMethodParentTenantGrantScope`). The caller-tenant filter never records | tenant rule, tenant generation (band 150), every later filter, declared authorization (scopes, roles) |
-| bus | `CkMethodHandlerInvoker`, after the evaluator (`CkMethodTokenValidationResult.ParentTenantGrant`) | token validation, tenant rule, tenant generation, declared authorization |
+| in-process | `CkMethodHandlerInvoker`, right before the handler runs (the grant is handed over by `CkMethodParentTenantGrantScope`; `CkMethodInvocationFacts.ParentTenantGrant` is informational). No filter records, with or without `CkMethodAuthorizationFilter` | tenant rule, tenant generation (band 150), every later filter (authorization, idempotency: a replay or an in-progress answer is not a grant), the invoker's declared authorization, parameter validation, entry guard |
+| bus | `CkMethodHandlerInvoker`, right before the handler runs (`CkMethodTokenValidationResult.ParentTenantGrant`) | token validation, tenant rule, tenant generation, declared authorization, parameter validation, entry guard |
 | gateway (asset repository) | its own line after step 1 (scopes, roles); it never counts | tenant rule, declared authorization |
 
 Recording writes the Information line of the parent-tenant administration rule (client, never the `sub`; token tenant, call tenant, method id, the place
 of the check; never the token or the parameters) and counts `octo.tenant_auth.decisions` with outcome `allowed_parent_admin` and
-label `transport=method`, once per call. A refused call (no role, missing scope, stale tenant generation, a refusal by any
-later filter) writes only its refusal: 0 grant lines, 0 counts, however the host registered the filters. A handler that fails or
-throws **after** the evaluator allowed the call does not undo the grant: the call was allowed and the handler ran with the
+label `transport=method`, once per call. A refused call (no role, missing scope, stale tenant generation, a refusal or replay by any
+later filter, invalid parameters) writes only its refusal: 0 grant lines, 0 counts, however the host registered the filters. A handler that fails or
+throws **after** the grant was recorded (right before it ran) does not undo it: the call was allowed and the handler ran with the
 parent's right, so the audit line and the count stay. **Difference to REST:** the middleware's outcome `allowed_parent_admin` (`transport=http`) is still the
 tenant-level decision of `TenantAuthorizationMiddleware`, counted before the endpoint's own authorization runs; a REST request
 the endpoint then refuses for a missing role is still counted there. Read `transport=http` as "passed the tenant gate",

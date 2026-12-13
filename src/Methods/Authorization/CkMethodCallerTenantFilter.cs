@@ -104,9 +104,9 @@ public sealed class CkMethodCallerTenantFilter(
                 }
             }
 
-            // The grant is never recorded here: only an evaluator of the declared authorization that allowed the call records
-            // it - the authorization filter (band 200) or, in a host without that filter, the in-process handler invoker.
-            // A call a later filter or the evaluator refuses therefore writes no grant line and counts nothing.
+            // The grant is never recorded here: the in-process handler invoker records it right before the handler runs, after
+            // every later filter and its own evaluator allowed the call. A call any later step refuses writes no grant line
+            // and counts nothing, however the host registered the filters.
             context.Facts.ParentTenantGrant = check.ParentTenantGrant;
             using (CkMethodParentTenantGrantScope.Begin(check.ParentTenantGrant))
             {
