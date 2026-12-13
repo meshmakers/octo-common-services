@@ -116,7 +116,7 @@ public class CkParentTenantAdministrationTests
         var verdict = await CkMethodCallerTenantRule.EvaluateAsync("user-sub-4711", "studio", Parent, Child, Dump,
             CkParentTenantAdministrationMethods.Contains(Dump), EnforcingOptions(), new Hierarchy(), new FakeLogger(logs));
 
-        // AB#10955: the rule only decides; the grant line is written by the transport once every later check passed
+        // The rule only decides; the grant line is written by the transport once every later check passed
         Assert.Equal(CkMethodCallerTenantVerdict.AllowedAsParentTenantAdministrator, verdict);
         Assert.Empty(logs.GetSnapshot());
     }
@@ -198,7 +198,7 @@ public class CkParentTenantAdministrationTests
     [InlineData(Child, Dump, CurrentGeneration, null)]
     // a method without the opt-in keeps today's answer
     [InlineData(Child, OtherMethod, CurrentGeneration, CkMethodTokenReasons.TenantNotAllowed)]
-    // AB#10955: on an opted-in method every refusal is the answer of a missing right (the target's position stays hidden)
+    // On an opted-in method every refusal is the answer of a missing right (the target's position stays hidden)
     [InlineData(Grandchild, Dump, CurrentGeneration, CkMethodAuthorizationErrors.ReasonNotAuthorized)]
     [InlineData(Child, Dump, OldGeneration, CkMethodAuthorizationErrors.ReasonNotAuthorized)]
     // the generation is the parent's, never the child's: a parent token carrying the child's generation is refused
@@ -236,7 +236,7 @@ public class CkParentTenantAdministrationTests
     [InlineData(Child, Dump, true, CurrentGeneration, null)]
     [InlineData(Child, OtherMethod, true, CurrentGeneration, CkMethodTokenReasons.TenantNotAllowed)]
     [InlineData(Sibling, Dump, true, CurrentGeneration, null)]
-    // AB#10955: a refused user token on an opted-in method gets the answer of a missing right
+    // A refused user token on an opted-in method gets the answer of a missing right
     [InlineData(Grandchild, Dump, true, CurrentGeneration, CkMethodAuthorizationErrors.ReasonNotAuthorized)]
     // a service token never uses the parent rule: today's answer
     [InlineData(Child, Dump, false, CurrentGeneration, CkMethodTokenReasons.TenantNotAllowed)]

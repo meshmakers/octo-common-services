@@ -36,14 +36,14 @@ public enum CkMethodDenial
 
     /// <summary>
     ///     A user token of another tenant called a method that does not opt in to parent-tenant administration, or the
-    ///     caller holds none of the method's declared roles (AB#10955). <c>allowSelf</c>, <c>anyTenantCaller</c> and the
+    ///     caller holds none of the method's declared roles. <c>allowSelf</c>, <c>anyTenantCaller</c> and the
     ///     administrator default never grant on that path.
     /// </summary>
     ParentTenantAdministrationNotAllowed
 }
 
 /// <summary>
-///     What the evaluator knows about the call beyond the declaration (AB#10955): the tenant of the call and the qualified
+///     What the evaluator knows about the call beyond the declaration: the tenant of the call and the qualified
 ///     method id. With it the evaluator applies the caller-tenant parts of the declared authorization on its own (defence
 ///     in depth behind <see cref="CkMethodCallerTenantFilter" /> and the caller-token validator).
 /// </summary>
@@ -98,7 +98,7 @@ public interface ICkMethodAuthorizationEvaluator
         string? targetRtId, CkMethodPrincipal? principal);
 
     /// <summary>
-    ///     Decides with the call context (AB#10955). A <b>user</b> token issued for another tenant passes only a method
+    ///     Decides with the call context. A <b>user</b> token issued for another tenant passes only a method
     ///     that opts in to parent-tenant administration (<c>allowParentTenantAdministration</c>, or the transitional
     ///     <see cref="CkParentTenantAdministrationMethods" /> list) and only with one of its declared roles; <c>allowSelf</c>,
     ///     <c>anyTenantCaller</c> and the administrator default never grant on that path. <c>anyTenantCaller</c> passes a

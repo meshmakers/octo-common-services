@@ -19,7 +19,8 @@ entries are grouped by work item until a release assigns the version.
   `method` for a parent-tenant grant of a CK method call, `TenantAuthorizationMetrics.RecordMethodParentTenantAdministration`).
   Behaviour change: a host that accepted a user principal of another tenant for a method without the opt-in now refuses it at
   the evaluator too. The grant line and the `transport=method` count are written only for an actual grant: in-process by the
-  authorization filter after the declared authorization, on the bus by the handler host after the tenant generation and the
+  handler invoker right before the handler runs, after every filter (authorization, idempotency) and its own evaluator (no filter
+  records, so a call any later step refuses or replays writes nothing, whatever filters the host registered), on the bus by the handler host after the tenant generation and the
   declared authorization (`CkMethodParentTenantGrant`, `CkMethodInvocationFacts.ParentTenantGrant`,
   `CkMethodTokenValidationResult.ParentTenantGrant`); `CkMethodCallerTenantRule.EvaluateAsync` no longer logs or counts. A
   refused user token of another tenant on an opted-in method answers `not-authorized` (the answer of a missing right), not

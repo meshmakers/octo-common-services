@@ -122,7 +122,7 @@ Never the tenant id, the user, `sub`, `tenant_gen` or a token value. A unit test
 Counter `octo.tenant_auth.decisions` on the same meter (`TenantAuthorizationMetrics`, `src/Infrastructure/Middleware/`)
 counts every decision of the tenant check of `TenantAuthorizationMiddleware` that runs before this one (token tenant
 against route tenant, [tenant-authorization.md](tenant-authorization.md)), next to its log line, and every CK method call that
-the parent-tenant administration rule of the method path grants (AB#10955, [parent-tenant-administration.md](parent-tenant-administration.md)). The `LogOnly` inventory
+the parent-tenant administration rule of the method path grants ([parent-tenant-administration.md](parent-tenant-administration.md)). The `LogOnly` inventory
 of the user and the service path can so be read per service, client and endpoint without searching log text. Both
 counters share the `client_id` bounds (`ClientIdLabelBudget`, `MetricLabels`).
 

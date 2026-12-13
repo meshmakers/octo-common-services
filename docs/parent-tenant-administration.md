@@ -15,10 +15,10 @@ rule reaches them without widening anything.
 The rule (`src/Methods/Authorization/CkParentTenantAdministrationMethods.cs`,
 `CkMethodCallerTenantRule.EvaluateAsync`, `CkMethodCallerTenantCheck.CheckAsync`, `CkMethodAuthorizationEvaluator`, tests
 `tests/Methods.Tests/Authorization/CkParentTenantAdministrationTests.cs`, `CkMethodAuthorizationKeysTests.cs` (one test per
-abuse case of AB#10955) and the REST-vs-method parity matrix `ParentTenantAdministrationParityTests.cs`): the method
+abuse case of the opt-in keys) and the REST-vs-method parity matrix `ParentTenantAdministrationParityTests.cs`): the method
 counterpart of the REST rule of `[AllowParentTenantAdministration]` (`tenant-authorization.md`).
 
-**Opt-in (AB#10955).** A method opts in through its CK v2 declaration `authorization.allowParentTenantAdministration: true`
+**Opt-in.** A method opts in through its CK v2 declaration `authorization.allowParentTenantAdministration: true`
 (engine meta model, message 104: only together with a non-empty `roles` list and without `anyTenantCaller`), read from the CK
 cache of the **call** tenant (`ICkMethodAuthorizationDefinitionSource`); an unknown definition does not opt in.
 **Transitional:** the closed list `CkParentTenantAdministrationMethods` (`System.Bot/TenantRepository.Dump-1`, `.Restore-1`,
@@ -45,26 +45,32 @@ to the exact match). The synchronous `CkMethodCallerTenantCheck.IsRefused` and `
 keep the exact match. Operation records of these
 methods are readable by the parent through the asset repository's `runtime.operations` (records of the closed list only);
 `CkMethodOperationQuery.MethodIds` restricts a store query to a method set (an empty set matches nothing).
+**Still the closed list:** the asset repository's `runtime.operations` read for a parent and its GraphQL request predicate
+(`GraphQlParentTenantAdministrationRequest`) classify by `CkParentTenantAdministrationMethods` alone, not by the declared key.
+The list stays their source until a follow-up switches both to the declared key; the operation-handle read of a method that
+opts in only through the key follows with that switch.
 
-**Grant line and metric only for an actual grant (AB#10955).** The tenant rule (`CkMethodCallerTenantRule.EvaluateAsync`) only
+**Grant line and metric only for an actual grant.** The tenant rule (`CkMethodCallerTenantRule.EvaluateAsync`) only
 decides; it neither logs nor counts. A grant of the rule is handed on as a `CkMethodParentTenantGrant` and recorded only after
 every later check allowed the call:
 
 | Transport | Where the grant is recorded | Checks that run before it |
 |---|---|---|
-| in-process | `CkMethodAuthorizationFilter` (band 200), right before `next` (`CkMethodInvocationFacts.ParentTenantGrant`); a host without that filter: the caller-tenant filter after `next` | tenant rule, tenant generation (band 150), declared authorization (scopes, roles) |
-| bus | `CkMethodHandlerInvoker`, after the evaluator (`CkMethodTokenValidationResult.ParentTenantGrant`) | token validation, tenant rule, tenant generation, declared authorization |
+| in-process | `CkMethodHandlerInvoker`, right before the handler runs (the grant is handed over by `CkMethodParentTenantGrantScope`; `CkMethodInvocationFacts.ParentTenantGrant` is informational). No filter records, with or without `CkMethodAuthorizationFilter` | tenant rule, tenant generation (band 150), every later filter (authorization, idempotency: a replay or an in-progress answer is not a grant), the invoker's declared authorization, parameter validation, entry guard |
+| bus | `CkMethodHandlerInvoker`, right before the handler runs (`CkMethodTokenValidationResult.ParentTenantGrant`) | token validation, tenant rule, tenant generation, declared authorization, parameter validation, entry guard |
 | gateway (asset repository) | its own line after step 1 (scopes, roles); it never counts | tenant rule, declared authorization |
 
-Recording writes the Information line of the AB#5060 rule (client, never the `sub`; token tenant, call tenant, method id, the place
+Recording writes the Information line of the parent-tenant administration rule (client, never the `sub`; token tenant, call tenant, method id, the place
 of the check; never the token or the parameters) and counts `octo.tenant_auth.decisions` with outcome `allowed_parent_admin` and
-label `transport=method`, once per call. A refused call (no role, missing scope, stale tenant generation) writes only its refusal:
-0 grant lines, 0 counts. **Difference to REST:** the middleware's outcome `allowed_parent_admin` (`transport=http`) is still the
+label `transport=method`, once per call. A refused call (no role, missing scope, stale tenant generation, a refusal or replay by any
+later filter, invalid parameters) writes only its refusal: 0 grant lines, 0 counts, however the host registered the filters. A handler that fails or
+throws **after** the grant was recorded (right before it ran) does not undo it: the call was allowed and the handler ran with the
+parent's right, so the audit line and the count stay. **Difference to REST:** the middleware's outcome `allowed_parent_admin` (`transport=http`) is still the
 tenant-level decision of `TenantAuthorizationMiddleware`, counted before the endpoint's own authorization runs; a REST request
 the endpoint then refuses for a missing role is still counted there. Read `transport=http` as "passed the tenant gate",
 `transport=method` as "allowed and executed".
 
-**One answer for a refused call (AB#10955).** A user token of another tenant that calls an opted-in method gets the answer of a
+**One answer for a refused call.** A user token of another tenant that calls an opted-in method gets the answer of a
 home-tenant caller without the right, `METHOD_FORBIDDEN` with reason `not-authorized` (`CkMethodCallerTenantRule.RefusalReason`),
 in every case: the call tenant is not a child (sibling, unrelated, child to parent, a grandchild of an ordinary parent), the
 hierarchy lookup failed or no reader is registered, the tenant generation of P is stale, or the role is missing. The response
@@ -74,7 +80,7 @@ answer `tenant-not-allowed` (the parent rule never applies to them, so it tells 
 
 ## Any caller of the tenant (`anyTenantCaller`)
 
-`authorization.anyTenantCaller: true` (CK v2, AB#10955; message 104: not together with `roles` or
+`authorization.anyTenantCaller: true` (CK v2; message 104: not together with `roles` or
 `allowParentTenantAdministration`) replaces only the role check, and only for a **user** token (`sub`) mapped from an access
 token whose `tenant_id` is the call tenant: `octo_api` and every declared scope are still required, the caller-tenant rule is
 unchanged, data permissions still filter in the handler. A service token, a principal a service built for its own job and a token

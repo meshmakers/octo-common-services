@@ -167,13 +167,13 @@ internal sealed class CkMethodCallerTokenValidator : ICkMethodCallerTokenValidat
 
         if (!await AllowTenantGenerationAsync(principal, expectedTenantId, cancellationToken).ConfigureAwait(false))
         {
-            // AB#10955: on the parent-tenant path the answer is the one of a missing right (the log keeps the category)
+            // On the parent-tenant path the answer is the one of a missing right (the log keeps the category)
             return Refuse(expectedTenantId,
                 grant is null ? CkMethodTokenReasons.TenantNotAllowed : CkMethodAuthorizationErrors.ReasonNotAuthorized,
                 Category.TenantGeneration);
         }
 
-        // AB#10955: a parent-tenant grant is recorded by the invoker after the declared authorization, never here
+        // A parent-tenant grant is recorded by the invoker after the declared authorization, never here
         return CkMethodTokenValidationResult.Valid(BuildPrincipal(principal, expectedTenantId), grant);
     }
 
@@ -204,7 +204,7 @@ internal sealed class CkMethodCallerTokenValidator : ICkMethodCallerTokenValidat
         var verdict = await CkMethodCallerTenantRule.EvaluateAsync(principal.FindFirstValue(SubClaimType),
             clientId, tokenTenantId, expectedTenantId, methodId, methodOptsIn,
             _tenantOptions, methodId is null ? null : _hierarchyReader, _logger).ConfigureAwait(false);
-        // AB#10955: a refused user token of another tenant on an opted-in method gets the answer of a missing right
+        // A refused user token of another tenant on an opted-in method gets the answer of a missing right
         var reason = CkMethodCallerTenantRule.RefusalReason(verdict, methodOptsIn);
         return verdict switch
         {
