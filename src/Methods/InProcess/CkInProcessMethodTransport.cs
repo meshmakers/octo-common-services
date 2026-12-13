@@ -148,9 +148,12 @@ internal sealed class CkInProcessMethodTransport : ICkInProcessMethodTransport
         // (the gateway) authenticated the caller, so nothing is re-validated and the handler gets that principal.
         var principal = (_principalProvider ?? CkMethodPrincipalScope.Instance)
             .GetPrincipal(new CkMethodInvocationContext(CkMethodTransportNames.InProcess, request, cancellationToken));
+        // The not yet recorded parent-tenant grant of the caller-tenant filter, read in the caller's flow like the principal;
+        // the invoker records it only after its declared authorization allowed the call.
+        var parentTenantGrant = CkMethodParentTenantGrantScope.CurrentGrant;
         var invoker = InvokerFor(request.MethodId);
         var run = CkDetachedExecution.Run(request.MethodId, CkMethodTransportNames.InProcess,
-            () => invoker.InvokeInProcessAsync(request, principal, cancellationToken));
+            () => invoker.InvokeInProcessAsync(request, principal, cancellationToken, parentTenantGrant));
         if (remaining <= TimeSpan.Zero || run.IsCompleted)
         {
             return await run.ConfigureAwait(false);

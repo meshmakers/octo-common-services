@@ -61,7 +61,7 @@ public sealed class CkMethodTokenValidationResult
     public string? Reason => Failure is { } f && f.Parameters.TryGetValue(CkMethodErrorParameters.Reason, out var r) ? r : null;
 
     /// <summary>
-    ///     The not yet recorded grant of the parent-tenant administration rule, or <c>null</c> (AB#10955). The handler host
+    ///     The not yet recorded grant of the parent-tenant administration rule, or <c>null</c>. The handler host
     ///     records it after the declared authorization allowed the call, so a refused call is neither logged as a grant nor
     ///     counted.
     /// </summary>

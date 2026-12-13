@@ -185,7 +185,7 @@ public class CkMethodCallerTenantTests
         Assert.Equal(0, handler.Calls);
 
         // over the bus the host judges the forwarded token itself (ICkMethodCallerTokenValidator); the in-process check is not
-        // part of that path. AB#10955: a user principal of another tenant that a validator accepted is still refused by the
+        // part of that path. A user principal of another tenant that a validator accepted is still refused by the
         // evaluator of the bus host (the method does not opt in to parent-tenant administration): defence in depth
         var busResponse = await host.Provider.GetRequiredService<CkMethodHandlerInvoker>()
             .InvokeAsync(Request(), TestContext.Current.CancellationToken);

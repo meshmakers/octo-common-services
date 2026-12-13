@@ -48,15 +48,16 @@ internal enum CkMethodCallerTenantVerdict
 ///         generation step below checks the token tenant P on this path too.
 ///     </para>
 ///     <para>
-///         <b>Grant line and metric only for an actual grant (AB#10955).</b> The rule itself neither logs nor counts a grant:
-///         the transports hold a <see cref="CkMethodParentTenantGrant" /> and record it (the Information line of the AB#5060
+///         <b>Grant line and metric only for an actual grant.</b> The rule itself neither logs nor counts a grant:
+///         the transports hold a <see cref="CkMethodParentTenantGrant" /> and record it (the Information line of the parent-tenant
 ///         rule and <c>octo.tenant_auth.decisions</c> outcome <c>allowed_parent_admin</c>, transport <c>method</c>) only after
-///         every later check allowed the call: in-process after the declared authorization (<c>CkMethodAuthorizationFilter</c>),
+///         every later check allowed the call: in-process by the <c>CkMethodHandlerInvoker</c> right before the handler runs (after every filter and
+///         its own evaluator),
 ///         on the bus after the tenant generation check and the declared authorization (<c>CkMethodHandlerInvoker</c>). A
 ///         refused call writes only its refusal.
 ///     </para>
 ///     <para>
-///         <b>One answer for every refusal of an opted-in method (AB#10955).</b> A user token of another tenant that calls a
+///         <b>One answer for every refusal of an opted-in method.</b> A user token of another tenant that calls a
 ///         method opting in to the rule is refused with the answer of a home-tenant caller without the right
 ///         (<c>METHOD_FORBIDDEN</c>, reason <c>not-authorized</c>, <see cref="RefusalReason" />), whether the call tenant is
 ///         not a child, the hierarchy lookup failed, the tenant generation is stale or the role is missing; the response
@@ -155,7 +156,7 @@ internal static class CkMethodCallerTenantRule
     ///     The <c>reason</c> of a refusal by the rule: <c>token-invalid</c> for a token with neither <c>sub</c> nor
     ///     <c>client_id</c>; <c>not-authorized</c> (the answer of a home-tenant caller without the right) for a user token of
     ///     another tenant on a method that opts in to parent-tenant administration, so the answer is the same whether the call
-    ///     tenant is a child or not (AB#10955); <c>tenant-not-allowed</c> otherwise.
+    ///     tenant is a child or not; <c>tenant-not-allowed</c> otherwise.
     /// </summary>
     /// <param name="verdict">The refusing verdict.</param>
     /// <param name="methodOptsIn"><c>true</c> when the called method opts in to the parent-tenant administration rule.</param>
@@ -200,8 +201,8 @@ internal static class CkMethodCallerTenantRule
 
 /// <summary>
 ///     A grant of the parent-tenant administration rule (<see cref="CkMethodCallerTenantRule.EvaluateAsync" />) that is not
-///     recorded yet (AB#10955). The transport that executes the call records it once every later check allowed the call:
-///     the Information line of the AB#5060 rule (client, token tenant, child tenant, method id, transport; never the subject,
+///     recorded yet. The transport that executes the call records it once every later check allowed the call:
+///     the Information line of the parent-tenant administration rule (client, token tenant, child tenant, method id, transport; never the subject,
 ///     the token or the parameters) and <c>octo.tenant_auth.decisions</c> outcome <c>allowed_parent_admin</c>, transport
 ///     <c>method</c>. A call that a later check refuses never records it, so the audit line and the count name only calls that
 ///     were really allowed. One instance belongs to one call; <see cref="Record" /> is idempotent.
@@ -241,7 +242,7 @@ public sealed class CkMethodParentTenantGrant
 
         IsRecorded = true;
         // Logged on every grant: this rule widens access, so which client uses it must be reviewable afterwards. The
-        // line names the client through the engine's shared rule, never the subject (AB#10636).
+        // line names the client through the engine's shared rule, never the subject.
         _logger?.LogInformation(
             "User token of client '{ClientId}' was issued for tenant '{TokenTenantId}' and calls CK method " +
             "{MethodId} on its child tenant '{CallTenantId}' ({Transport}); allowed by the parent-tenant administration rule",

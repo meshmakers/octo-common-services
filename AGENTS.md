@@ -32,7 +32,7 @@ for the published package list. Targets .NET 10, DebugL for local development.
 <!-- <<< end generated: routing -->
 
 Background, not path-triggered: `docs/parent-tenant-administration.md` (parent-tenant rule of CK methods and of shared
-endpoints such as GraphQL, the CK keys `allowParentTenantAdministration` and `anyTenantCaller` (AB#10955); read it before changing `CkParentTenantAdministrationMethods`, the evaluator's call-context overload or the request predicate),
+endpoints such as GraphQL, the CK keys `allowParentTenantAdministration` and `anyTenantCaller`; read it before changing `CkParentTenantAdministrationMethods`, the evaluator's call-context overload or the request predicate),
 `docs/method-handler-sdk.md` (developer guide with a working sample),
 `docs/method-performance.md` (replica sharing, dispatch overhead and redelivery measurements, with the
 repeat commands), `docs/method-adversarial-suite.md` (attack cases, results, findings) and
