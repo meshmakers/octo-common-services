@@ -1,6 +1,11 @@
+using Meshmakers.Octo.ConstructionKit.Contracts.DataTransferObjects;
+
 namespace Meshmakers.Octo.Services.Methods.Authorization;
 
 /// <summary>
+///     <b>Transitional.</b> The opt-in to parent-tenant administration is the CK key
+///     <c>authorization.allowParentTenantAdministration</c> (<see cref="IsOptedIn(string?, CkMethodDto?)" />); this list keeps the four bot methods
+///     working until <c>System.Bot</c> declares the key, then it is deleted. Never add an id.
 ///     The closed list of CK methods that an administrator of a <b>parent</b> tenant may call on a child tenant: the
 ///     method counterparts of the actions of the bot service's <c>JobsController</c>, which carries
 ///     <c>[AllowParentTenantAdministration]</c> on the REST side. The opt-in lives here, at the method, and never on an
@@ -58,4 +63,22 @@ public static class CkParentTenantAdministrationMethods
     /// <summary><c>true</c> when <paramref name="methodId" /> is on the closed list (ordinal comparison, no trimming).</summary>
     public static bool Contains(string? methodId) =>
         methodId is not null && MethodIds.Contains(methodId, StringComparer.Ordinal);
+
+    /// <summary>
+    ///     <c>true</c> when the method opts in to the parent-tenant administration rule: its CK definition (read from the CK
+    ///     cache of the <b>call</b> tenant) declares <c>authorization.allowParentTenantAdministration: true</c>, or — during
+    ///     the transition until <c>System.Bot</c> declares the key — its id is on the closed list. The opt-in only makes the
+    ///     method eligible: the caller still needs a user token, a registered child tenant (fail-closed hierarchy check) and
+    ///     one of the declared roles. A list entry never grants more than the key would.
+    /// </summary>
+    /// <param name="methodId">The qualified, version-less method id of the call.</param>
+    /// <param name="definition">The definition of exactly that method, or <c>null</c> when unknown.</param>
+    public static bool IsOptedIn(string? methodId, CkMethodDto? definition) =>
+        IsOptedIn(methodId, definition?.Authorization);
+
+    /// <summary>As <see cref="IsOptedIn(string?, CkMethodDto?)" />, from the <c>authorization</c> block of the method.</summary>
+    /// <param name="methodId">The qualified, version-less method id of the call.</param>
+    /// <param name="authorization">The <c>authorization</c> block of exactly that method, or <c>null</c>.</param>
+    public static bool IsOptedIn(string? methodId, CkMethodAuthorizationDto? authorization) =>
+        authorization?.AllowParentTenantAdministration == true || Contains(methodId);
 }

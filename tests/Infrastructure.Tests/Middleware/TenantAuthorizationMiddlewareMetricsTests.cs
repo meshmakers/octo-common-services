@@ -62,6 +62,21 @@ public sealed class TenantAuthorizationMiddlewareMetricsTests : IDisposable
         Assert.Equal(modeLabel, tags[TenantAuthorizationMetrics.ModeTag]);
         Assert.Equal("studio", tags[TenantAuthorizationMetrics.ClientIdTag]);
         Assert.Equal(TenantAuthorizationMetrics.AnyRoute, tags[TenantAuthorizationMetrics.RouteTag]);
+        Assert.Equal(TenantAuthorizationMetrics.HttpTransport, tags[TenantAuthorizationMetrics.TransportTag]);
+    }
+
+    [Fact]
+    public void MethodParentTenantAdministration_IsCountedWithTransportMethod()
+    {
+        _metrics.RecordMethodParentTenantAdministration("studio");
+
+        var tags = SingleDecision();
+        Assert.Equal("allowed_parent_admin", tags[TenantAuthorizationMetrics.OutcomeTag]);
+        Assert.Equal("user", tags[TenantAuthorizationMetrics.TokenKindTag]);
+        Assert.Equal("enforce", tags[TenantAuthorizationMetrics.ModeTag]);
+        Assert.Equal("studio", tags[TenantAuthorizationMetrics.ClientIdTag]);
+        Assert.Equal(TenantAuthorizationMetrics.AnyRoute, tags[TenantAuthorizationMetrics.RouteTag]);
+        Assert.Equal(TenantAuthorizationMetrics.MethodTransport, tags[TenantAuthorizationMetrics.TransportTag]);
     }
 
     [Fact]
@@ -233,7 +248,7 @@ public sealed class TenantAuthorizationMiddlewareMetricsTests : IDisposable
             [
                 TenantAuthorizationMetrics.ClientIdTag, TenantAuthorizationMetrics.ModeTag,
                 TenantAuthorizationMetrics.OutcomeTag, TenantAuthorizationMetrics.RouteTag,
-                TenantAuthorizationMetrics.TokenKindTag
+                TenantAuthorizationMetrics.TokenKindTag, TenantAuthorizationMetrics.TransportTag
             ],
             tags.Keys.Order(StringComparer.Ordinal));
         foreach (var value in tags.Values)

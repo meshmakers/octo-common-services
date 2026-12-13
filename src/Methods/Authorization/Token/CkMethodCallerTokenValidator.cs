@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using Meshmakers.Octo.Services.Infrastructure.Configuration;
+using Meshmakers.Octo.Services.Infrastructure.Middleware;
 using Meshmakers.Octo.Services.Infrastructure.Services;
 using Meshmakers.Octo.Services.Infrastructure.TenantGeneration;
 using Microsoft.Extensions.Logging;
@@ -24,8 +25,9 @@ namespace Meshmakers.Octo.Services.Methods.Authorization;
 ///         accepted for the request tenant or when the client is listed in
 ///         <c>TenantAuthorization:CrossTenantServiceClientIds</c>. The <c>LogOnly</c> and <c>Disabled</c> modes of the HTTP
 ///         side are never applied. <see cref="ValidateForMethodAsync" /> (the path of the handler host) adds the parent-tenant
-///         administration rule for the closed method list <see cref="CkParentTenantAdministrationMethods" /> when the host
-///         registers an <see cref="ITenantHierarchyReader" />; <see cref="ValidateAsync" /> without a method never has it.
+///         administration rule for the methods that opt in (<c>CkParentTenantAdministrationMethods.IsOptedIn</c>; the CK
+///         key is read through <see cref="ICkMethodAuthorizationDefinitionSource" /> by <see cref="ValidateForRequestAsync" />)
+///         when the host registers an <see cref="ITenantHierarchyReader" />; <see cref="ValidateAsync" /> without a method never has it.
 ///     </para>
 ///     <para>
 ///         <b>Sensitive data.</b> The token and its claims never reach a log line, an exception message or the failure: the
@@ -53,6 +55,8 @@ internal sealed class CkMethodCallerTokenValidator : ICkMethodCallerTokenValidat
     private readonly JsonWebTokenHandler _handler = new();
     private readonly ITenantGenerationCheck? _generationCheck;
     private readonly ITenantHierarchyReader? _hierarchyReader;
+    private readonly ICkMethodAuthorizationDefinitionSource? _definitionSource;
+    private readonly TenantAuthorizationMetrics? _metrics;
 
     public CkMethodCallerTokenValidator(
         IOptions<CkMethodTokenOptions> options,
@@ -61,10 +65,14 @@ internal sealed class CkMethodCallerTokenValidator : ICkMethodCallerTokenValidat
         ILogger<CkMethodCallerTokenValidator> logger,
         TimeProvider? timeProvider = null,
         ITenantGenerationCheck? generationCheck = null,
-        ITenantHierarchyReader? hierarchyReader = null)
+        ITenantHierarchyReader? hierarchyReader = null,
+        ICkMethodAuthorizationDefinitionSource? definitionSource = null,
+        TenantAuthorizationMetrics? metrics = null)
     {
         _generationCheck = generationCheck;
         _hierarchyReader = hierarchyReader;
+        _definitionSource = definitionSource;
+        _metrics = metrics;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _options = options.Value;
         _tenantOptions = tenantOptions.Value;
@@ -74,14 +82,18 @@ internal sealed class CkMethodCallerTokenValidator : ICkMethodCallerTokenValidat
 
     public ValueTask<CkMethodTokenValidationResult> ValidateAsync(string? accessToken, string expectedTenantId,
         CancellationToken cancellationToken = default) =>
-        ValidateCoreAsync(accessToken, expectedTenantId, null, cancellationToken);
+        ValidateCoreAsync(accessToken, expectedTenantId, null, null, cancellationToken);
 
     public ValueTask<CkMethodTokenValidationResult> ValidateForMethodAsync(string? accessToken, string expectedTenantId,
         string? methodId, CancellationToken cancellationToken = default) =>
-        ValidateCoreAsync(accessToken, expectedTenantId, methodId, cancellationToken);
+        ValidateCoreAsync(accessToken, expectedTenantId, methodId, null, cancellationToken);
+
+    public ValueTask<CkMethodTokenValidationResult> ValidateForRequestAsync(string? accessToken, string expectedTenantId,
+        string? methodId, string? ckTypeId, CancellationToken cancellationToken = default) =>
+        ValidateCoreAsync(accessToken, expectedTenantId, methodId, ckTypeId, cancellationToken);
 
     private async ValueTask<CkMethodTokenValidationResult> ValidateCoreAsync(string? accessToken, string expectedTenantId,
-        string? methodId, CancellationToken cancellationToken)
+        string? methodId, string? ckTypeId, CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedTenantId);
 
@@ -140,7 +152,7 @@ internal sealed class CkMethodCallerTokenValidator : ICkMethodCallerTokenValidat
             }
         }
 
-        var (claimsFailure, category) = await CheckClaimsAsync(principal, expectedTenantId, methodId)
+        var (claimsFailure, category, grant) = await CheckClaimsAsync(principal, expectedTenantId, methodId, ckTypeId)
             .ConfigureAwait(false);
         if (claimsFailure is not null)
         {
@@ -155,19 +167,23 @@ internal sealed class CkMethodCallerTokenValidator : ICkMethodCallerTokenValidat
 
         if (!await AllowTenantGenerationAsync(principal, expectedTenantId, cancellationToken).ConfigureAwait(false))
         {
-            return Refuse(expectedTenantId, CkMethodTokenReasons.TenantNotAllowed, Category.TenantGeneration);
+            // AB#10955: on the parent-tenant path the answer is the one of a missing right (the log keeps the category)
+            return Refuse(expectedTenantId,
+                grant is null ? CkMethodTokenReasons.TenantNotAllowed : CkMethodAuthorizationErrors.ReasonNotAuthorized,
+                Category.TenantGeneration);
         }
 
-        return CkMethodTokenValidationResult.Valid(BuildPrincipal(principal, expectedTenantId));
+        // AB#10955: a parent-tenant grant is recorded by the invoker after the declared authorization, never here
+        return CkMethodTokenValidationResult.Valid(BuildPrincipal(principal, expectedTenantId), grant);
     }
 
-    private async ValueTask<(string? Failure, Category Category)> CheckClaimsAsync(ClaimsPrincipal principal,
-        string expectedTenantId, string? methodId)
+    private async ValueTask<(string? Failure, Category Category, CkMethodParentTenantGrant? Grant)> CheckClaimsAsync(
+        ClaimsPrincipal principal, string expectedTenantId, string? methodId, string? ckTypeId)
     {
         // AB#6054: an agent acts only through its MCP mandate; its token never calls a CK method, whatever else it carries.
         if (Infrastructure.Authorization.AgentTokens.IsAgentToken(principal))
         {
-            return (CkMethodTokenReasons.AgentTokenNotAccepted, Category.AgentToken);
+            return (CkMethodTokenReasons.AgentTokenNotAccepted, Category.AgentToken, null);
         }
 
         if (!string.IsNullOrWhiteSpace(_options.RequiredScope) && !principal
@@ -175,25 +191,45 @@ internal sealed class CkMethodCallerTokenValidator : ICkMethodCallerTokenValidat
                 .SelectMany(c => c.Value.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
                 .Contains(_options.RequiredScope, StringComparer.Ordinal))
         {
-            return (CkMethodTokenReasons.TokenInvalid, Category.ScopeMissing);
+            return (CkMethodTokenReasons.TokenInvalid, Category.ScopeMissing, null);
         }
 
         // the one caller-tenant rule, shared with the in-process transport (AB#8711); with a method id it includes the
         // parent-tenant administration rule for the closed method list
+        var tokenTenantId = principal.FindFirstValue(TenantIdClaimType);
+        var methodOptsIn = methodId is not null &&
+                           CkParentTenantAdministrationMethods.IsOptedIn(methodId,
+                               FindDefinition(expectedTenantId, tokenTenantId, ckTypeId, methodId));
+        var clientId = principal.FindFirstValue(ClientIdClaimType);
         var verdict = await CkMethodCallerTenantRule.EvaluateAsync(principal.FindFirstValue(SubClaimType),
-            principal.FindFirstValue(ClientIdClaimType), principal.FindFirstValue(TenantIdClaimType), expectedTenantId,
-            methodId, _tenantOptions, methodId is null ? null : _hierarchyReader, _logger, "bus").ConfigureAwait(false);
+            clientId, tokenTenantId, expectedTenantId, methodId, methodOptsIn,
+            _tenantOptions, methodId is null ? null : _hierarchyReader, _logger).ConfigureAwait(false);
+        // AB#10955: a refused user token of another tenant on an opted-in method gets the answer of a missing right
+        var reason = CkMethodCallerTenantRule.RefusalReason(verdict, methodOptsIn);
         return verdict switch
         {
-            CkMethodCallerTenantVerdict.Allowed or CkMethodCallerTenantVerdict.AllowedAsParentTenantAdministrator =>
-                (null, Category.None),
-            CkMethodCallerTenantVerdict.UserTenantMismatch => (CkMethodTokenReasons.TenantNotAllowed, Category.UserTenant),
-            CkMethodCallerTenantVerdict.ServiceTenantMismatch =>
-                (CkMethodTokenReasons.TenantNotAllowed, Category.ServiceTenant),
+            CkMethodCallerTenantVerdict.Allowed => (null, Category.None, null),
+            CkMethodCallerTenantVerdict.AllowedAsParentTenantAdministrator => (null, Category.None,
+                new CkMethodParentTenantGrant(_logger, _metrics, clientId, tokenTenantId, methodId, expectedTenantId,
+                    "bus")),
+            CkMethodCallerTenantVerdict.UserTenantMismatch => (reason, Category.UserTenant, null),
+            CkMethodCallerTenantVerdict.ServiceTenantMismatch => (reason, Category.ServiceTenant, null),
             // no sub and no client_id: the token cannot be attributed to a caller
-            _ => (CkMethodTokenReasons.TokenInvalid, Category.NoIdentity)
+            _ => (reason, Category.NoIdentity, null)
         };
     }
+
+    /// <summary>
+    ///     The definition of the called method from the call tenant's CK cache, read only for a token of another tenant (the
+    ///     only case the parent-tenant rule looks at it) and only when the host registers a definition source; <c>null</c>
+    ///     otherwise (the method then opts in only through the transitional list).
+    /// </summary>
+    private ConstructionKit.Contracts.DataTransferObjects.CkMethodDto? FindDefinition(string callTenantId,
+        string? tokenTenantId, string? ckTypeId, string methodId) =>
+        _definitionSource is null || string.IsNullOrEmpty(ckTypeId) ||
+        string.Equals(tokenTenantId, callTenantId, StringComparison.OrdinalIgnoreCase)
+            ? null
+            : _definitionSource.Find(callTenantId, ckTypeId, methodId);
 
     /// <summary>
     ///     The tenant generation check (AB#8999) of a token that passed the tenant rule, against its own <c>tenant_id</c>

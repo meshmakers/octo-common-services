@@ -185,7 +185,24 @@ public class CkMethodCallerTenantTests
         Assert.Equal(0, handler.Calls);
 
         // over the bus the host judges the forwarded token itself (ICkMethodCallerTokenValidator); the in-process check is not
-        // part of that path: a principal the validator accepted runs exactly as before
+        // part of that path. AB#10955: a user principal of another tenant that a validator accepted is still refused by the
+        // evaluator of the bus host (the method does not opt in to parent-tenant administration): defence in depth
+        var busResponse = await host.Provider.GetRequiredService<CkMethodHandlerInvoker>()
+            .InvokeAsync(Request(), TestContext.Current.CancellationToken);
+        Assert.False(busResponse.Success, Json(busResponse));
+        Assert.Equal(CkMethodErrorCodes.MethodForbidden, busResponse.Error!.Code);
+        Assert.Equal(0, handler.Calls);
+    }
+
+    [Fact]
+    public async Task ABusHandlerTheServiceCallsItself_OwnTenantPrincipal_RunsOnTheBusAsBefore()
+    {
+        var handler = new ChangePasswordHandler();
+        var own = CkMethodPrincipal.FromClaimsPrincipal(User(CallTenant));
+        await using var host = await Host.StartAsync(handler, m => m.Handle<ChangePasswordHandler>(TestData.MethodId),
+            busHosted: true, busPrincipal: own with { TenantId = CallTenant });
+
+        // a principal of the call tenant the validator accepted runs exactly as before
         var busResponse = await host.Provider.GetRequiredService<CkMethodHandlerInvoker>()
             .InvokeAsync(Request(), TestContext.Current.CancellationToken);
         Assert.True(busResponse.Success, Json(busResponse));
