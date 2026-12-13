@@ -380,7 +380,7 @@ the cases that keep the exception) and `TenantNotFoundPipelineTests.cs` (TestSer
 
 Every decision of the tenant check is counted next to its log line in `octo.tenant_auth.decisions` (meter
 `Meshmakers.Octo.TenantAuthorization`, `TenantAuthorizationMetrics`), labels `outcome`, `token_kind`, `mode`, `client_id`,
-`route` (route template) and `transport` (`http` here; `method` for a parent-tenant grant of a CK method call, AB#10955),
+`route` (route template) and `transport` (`http` here; `method` for a parent-tenant grant of a CK method call),
 never tenant, user, `sub` or token values. Label values, scope and queries:
 [tenant-generation-check.md](tenant-generation-check.md#decisions-of-the-tenant-check).
 

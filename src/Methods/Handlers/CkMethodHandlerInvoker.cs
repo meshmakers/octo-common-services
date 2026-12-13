@@ -40,12 +40,19 @@ internal sealed class CkMethodHandlerInvoker(
     ///     The in-process path: the calling process authenticated the caller already, so no token is validated and the
     ///     principal it established is handed to the handler as is.
     /// </summary>
+    /// <param name="request">The request.</param>
+    /// <param name="callerPrincipal">The principal the calling process established.</param>
+    /// <param name="cancellationToken">The caller's token.</param>
+    /// <param name="parentTenantGrant">
+    ///     The not yet recorded grant of the caller-tenant filter, or <c>null</c>. Recorded only after the declared
+    ///     authorization allowed the call (a no-op when the authorization filter recorded it already).
+    /// </param>
     internal Task<CkMethodResponse> InvokeInProcessAsync(CkMethodRequest request, CkMethodPrincipal? callerPrincipal,
-        CancellationToken cancellationToken = default) =>
-        InvokeCoreAsync(request, callerPrincipal, cancellationToken, validateToken: false);
+        CancellationToken cancellationToken = default, CkMethodParentTenantGrant? parentTenantGrant = null) =>
+        InvokeCoreAsync(request, callerPrincipal, cancellationToken, validateToken: false, parentTenantGrant);
 
     private async Task<CkMethodResponse> InvokeCoreAsync(CkMethodRequest request, CkMethodPrincipal? callerPrincipal,
-        CancellationToken cancellationToken, bool validateToken = true)
+        CancellationToken cancellationToken, bool validateToken = true, CkMethodParentTenantGrant? inProcessGrant = null)
     {
         ArgumentNullException.ThrowIfNull(request);
 
@@ -122,7 +129,7 @@ internal sealed class CkMethodHandlerInvoker(
 
         try
         {
-            CkMethodParentTenantGrant? parentTenantGrant = null;
+            var parentTenantGrant = validateToken ? null : inProcessGrant;
             if (validateToken && tokenValidator is not null)
             {
                 // Before anything of the request is interpreted: an unauthenticated message learns nothing about the
@@ -159,8 +166,9 @@ internal sealed class CkMethodHandlerInvoker(
                     CkMethodAuthorizationErrors.Forbidden(request.MethodId));
             }
 
-            // AB#10955: a parent-tenant grant is logged and counted only now, after the token, the tenant generation and the
-            // declared authorization allowed the call
+            // A parent-tenant grant is logged and counted only now, after the token, the tenant generation and the declared
+            // authorization allowed the call. A handler that fails afterwards does not undo it: the grant was decided and the
+            // handler ran with it, so the audit line stays.
             parentTenantGrant?.Record();
 
             object parameters;

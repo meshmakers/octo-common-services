@@ -77,7 +77,7 @@ public sealed class CkMethodCallerTenantFilter(
                     context.CancellationToken).ConfigureAwait(false);
                 if (decision == TenantGenerationDecision.Deny)
                 {
-                    // AB#10955: on the parent-tenant path the answer is the one of a missing right, so it does not tell
+                    // On the parent-tenant path the answer is the one of a missing right, so it does not tell
                     // that the target is a child; the log keeps the cause
                     var reason = check.IsParentTenantAdministration
                         ? CkMethodAuthorizationErrors.ReasonNotAuthorized
@@ -104,16 +104,14 @@ public sealed class CkMethodCallerTenantFilter(
                 }
             }
 
-            // AB#10955: the grant is recorded by the authorization filter once the declared authorization allowed the call;
-            // a host without that filter runs no declared authorization, so the call is allowed here and recorded after it
+            // The grant is never recorded here: only an evaluator of the declared authorization that allowed the call records
+            // it - the authorization filter (band 200) or, in a host without that filter, the in-process handler invoker.
+            // A call a later filter or the evaluator refuses therefore writes no grant line and counts nothing.
             context.Facts.ParentTenantGrant = check.ParentTenantGrant;
-            var response = await next(request).ConfigureAwait(false);
-            if (check.ParentTenantGrant is { IsRecorded: false } grant && !context.Facts.AuthorizationEvaluated)
+            using (CkMethodParentTenantGrantScope.Begin(check.ParentTenantGrant))
             {
-                grant.Record();
+                return await next(request).ConfigureAwait(false);
             }
-
-            return response;
         }
 
         logger.LogWarning(

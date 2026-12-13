@@ -15,11 +15,11 @@ using static Meshmakers.Octo.Services.Methods.Tests.Authorization.ParentTenantAd
 namespace Meshmakers.Octo.Services.Methods.Tests.Authorization;
 
 /// <summary>
-///     AB#10955: the CK v2 method authorization keys <c>allowParentTenantAdministration</c> and <c>anyTenantCaller</c>.
-///     Every abuse case of the invariant (work item comment 6755450) runs through the method path in the gateway order
+///     The CK v2 method authorization keys <c>allowParentTenantAdministration</c> and <c>anyTenantCaller</c>.
+///     Every abuse case of the invariant (a parent-tenant or foreign caller never gains a right the declaration does not give) runs through the method path in the gateway order
 ///     (caller-tenant check with the CK definition, then the evaluator with the call context) and must be refused; abuse case
 ///     12 (compile time) is covered by the engine (<c>CkV2MethodResolverTests</c>, messages 90 and 104). The evaluator also
-///     refuses on its own (defence in depth), and an entry of the transitional AB#8986 list grants nothing the key would not.
+///     refuses on its own (defence in depth), and an entry of the transitional list (<c>CkParentTenantAdministrationMethods</c>) grants nothing the key would not.
 /// </summary>
 public class CkMethodAuthorizationKeysTests
 {
@@ -291,7 +291,7 @@ public class CkMethodAuthorizationKeysTests
         Assert.True(own.Allowed);
     }
 
-    // ---------------------------------------------------------------- the AB#8986 list grants nothing the key would refuse
+    // ---------------------------------------------------------------- the transitional list grants nothing the key would refuse
 
     public static TheoryData<string> ListCases() => new()
     {
@@ -404,7 +404,7 @@ public class CkMethodAuthorizationKeysTests
 
         var result = await f.Validator.ValidateAsync(request, Ct);
 
-        // AB#10955: the validator only hands the grant over; the invoker records it after the declared authorization
+        // The validator only hands the grant over; the invoker records it after the declared authorization
         Assert.Equal(valid, result.IsValid);
         Assert.Empty(listener.Grants("keys-test-client"));
         Assert.Equal(valid, result.ParentTenantGrant is not null);

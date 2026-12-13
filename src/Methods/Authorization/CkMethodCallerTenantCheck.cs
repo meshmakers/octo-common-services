@@ -77,7 +77,7 @@ public static class CkMethodCallerTenantCheck
             return CkMethodCallerTenantCheckResult.Refuse(Refusal(result, methodId, optsIn), result.ToString());
         }
 
-        // AB#10955: the grant is recorded by the caller only once every later check allowed the call
+        // The grant is recorded by the caller only once every later check allowed the call
         var grant = result == CkMethodCallerTenantVerdict.AllowedAsParentTenantAdministrator
             ? new CkMethodParentTenantGrant(logger, metrics, clientId, principal.TokenTenantId, methodId, callTenantId,
                 transport)
@@ -151,7 +151,7 @@ public sealed class CkMethodCallerTenantCheckResult
     public bool IsParentTenantAdministration => ParentTenantGrant is not null;
 
     /// <summary>
-    ///     The not yet recorded grant of the parent-tenant administration rule, or <c>null</c> (AB#10955). The host that
+    ///     The not yet recorded grant of the parent-tenant administration rule, or <c>null</c>. The host that
     ///     executes the call records it only after the declared authorization allowed the call.
     /// </summary>
     public CkMethodParentTenantGrant? ParentTenantGrant { get; }
