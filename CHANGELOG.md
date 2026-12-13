@@ -7,6 +7,14 @@ entries are grouped by work item until a release assigns the version.
 
 ### Added
 
+- **AB#10950** — `CkImportPreCheckRequest` / `CkImportPreCheckResponse` (request/response on
+  `QueueNames.CkImportPreCheckCommand` = `octo::asset-repo::ck-import-pre-check`, enum `CkImportPreCheckKind`): the bot
+  service's CK import methods ask the asset repository to run its REST import pre-checks and to cache exactly the judged
+  models; the job is queued only with the keys of an accepted answer. `CkMethodPrincipal.IsDelegated` (init-only,
+  default `false`): set by `FromClaimsPrincipal` for a token with `act` or `amr` `delegation`/`impersonation`, so a
+  method handler can pass the caller's principal kind on as the REST import does. Additive: a new message type and
+  queue, a new property. Merge order: this package first, then the asset repository (consumer) and the bot (client).
+
 - **AB#10592** — `ImportRtCommandRequest.InitiatedByClientId` (optional, `string?`): the `client_id` of the caller's token,
   as the export requests already carry it. The bot passes it to the engine (`RtImportCallerContext.ClientId`), so the
   RT import's write-guard log lines name the client, never the subject. Additive on the wire: a message of an older

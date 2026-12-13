@@ -76,6 +76,25 @@ public sealed record CkMethodPrincipal(
     /// </summary>
     public bool IsServiceToken => SubjectId is null && ClientId is not null;
 
+    /// <summary>
+    ///     <c>true</c> when the access token is delegated or impersonated: it carries the RFC 8693 actor claim
+    ///     (<c>act</c>) or an <c>amr</c> value <c>delegation</c> / <c>impersonation</c>. A service that passes the
+    ///     principal kind of the caller on to a job (for example the RT import of the bot service) treats such a token as
+    ///     a client, never as an interactive person, the same rule as the REST import of the asset repository. Set by
+    ///     <see cref="FromClaimsPrincipal" />; <c>false</c> for a principal a service builds itself.
+    /// </summary>
+    public bool IsDelegated { get; init; }
+
+    /// <summary>The RFC 8693 actor claim of delegated and impersonated tokens.</summary>
+    private const string ActorClaimType = "act";
+
+    /// <summary>Claim types of the authentication method reference (the JWT name and the mapped .NET name).</summary>
+    private static readonly string[] AmrClaimTypes =
+        ["amr", "http://schemas.microsoft.com/claims/authnmethodsreferences"];
+
+    /// <summary><c>amr</c> values of the delegation and impersonation grants.</summary>
+    private static readonly string[] DelegatedAuthenticationMethods = ["delegation", "impersonation"];
+
     /// <summary>Claim types that carry roles (the OIDC <c>role</c> claim and the .NET role claim).</summary>
     private static readonly string[] RoleClaimTypes = ["role", ClaimTypes.Role];
 
@@ -114,6 +133,7 @@ public sealed record CkMethodPrincipal(
             string.IsNullOrWhiteSpace(clientId) ? null : clientId)
         {
             IsFromAccessToken = true,
+            IsDelegated = IsDelegatedToken(principal),
             TokenTenantId = string.IsNullOrWhiteSpace(tokenTenantId) ? null : tokenTenantId,
             TokenTenantGeneration = TenantGenerationClaim.FromPrincipal(principal),
             TokenClientId = principal.FindFirst(ClientIdClaimType)?.Value is { Length: > 0 } tokenClientId
@@ -121,4 +141,10 @@ public sealed record CkMethodPrincipal(
                 : null
         };
     }
+
+    private static bool IsDelegatedToken(ClaimsPrincipal principal) =>
+        !string.IsNullOrWhiteSpace(principal.FindFirst(ActorClaimType)?.Value) ||
+        !string.IsNullOrWhiteSpace(principal.FindFirst(ClaimTypes.Actor)?.Value) ||
+        AmrClaimTypes.SelectMany(principal.FindAll).Any(c =>
+            DelegatedAuthenticationMethods.Contains(c.Value, StringComparer.OrdinalIgnoreCase));
 }
