@@ -31,6 +31,12 @@ public static class QueueNames
     public const string ExportRtByDeepGraphCommand = "octo::bot::export-rt-by-deep-graph";
     
     /// <summary>
+    /// Pre-check of a CK import, answered by the asset repository (request/response): the bot service asks it before it
+    /// queues the import job of a CK import method
+    /// </summary>
+    public const string CkImportPreCheckCommand = "octo::asset-repo::ck-import-pre-check";
+
+    /// <summary>
     /// Remove recurring jobs by schedule group command
     /// </summary>
     public const string RemoveRecurringJobsByScheduleGroupCommand = "octo::bot::remove-recurring-jobs-by-schedule-group";

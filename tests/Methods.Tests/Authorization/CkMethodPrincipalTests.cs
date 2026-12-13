@@ -22,6 +22,30 @@ public class CkMethodPrincipalTests
         Assert.Equal(["octo_api"], principal.Scopes);
     }
 
+    [Theory]
+    [InlineData("act", "{\"sub\":\"agent\"}")]
+    [InlineData(ClaimTypes.Actor, "agent")]
+    [InlineData("amr", "delegation")]
+    [InlineData("amr", "Impersonation")]
+    [InlineData("http://schemas.microsoft.com/claims/authnmethodsreferences", "delegation")]
+    public void ADelegatedOrImpersonatedToken_IsDelegated(string claimType, string value)
+    {
+        var principal = CkMethodPrincipal.FromClaimsPrincipal(Token(
+            new Claim("sub", "user-1"), new Claim(claimType, value)));
+
+        Assert.True(principal.IsDelegated);
+    }
+
+    [Fact]
+    public void AnInteractiveToken_IsNotDelegated()
+    {
+        var principal = CkMethodPrincipal.FromClaimsPrincipal(Token(
+            new Claim("sub", "user-1"), new Claim("amr", "pwd")));
+
+        Assert.False(principal.IsDelegated);
+        Assert.False(new CkMethodPrincipal("user-1", [], []).IsDelegated);
+    }
+
     [Fact]
     public void AUserToken_KeepsTheClientIdUnmapped()
     {
