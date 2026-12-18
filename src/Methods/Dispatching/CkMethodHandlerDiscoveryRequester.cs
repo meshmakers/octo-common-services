@@ -69,9 +69,8 @@ internal sealed class CkMethodHandlerDiscoveryRequester(
     {
         try
         {
-            using var timeout = new CancellationTokenSource(PublishTimeout, timeProvider);
-            await eventHub.PublishAsync(CreateMessage(timeProvider), timeout.Token)
-                .WaitAsync(PublishTimeout, timeProvider).ConfigureAwait(false);
+            await BoundedPublish.PublishAsync(eventHub, CreateMessage(timeProvider), PublishTimeout, timeProvider,
+                CancellationToken.None).ConfigureAwait(false);
             lock (_lock)
             {
                 Published++;

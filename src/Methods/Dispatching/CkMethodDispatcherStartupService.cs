@@ -26,7 +26,8 @@ internal sealed class CkMethodDispatcherStartupService(
         registry.ExtendWarmUp();
         try
         {
-            await eventHub.PublishAsync(CkMethodHandlerDiscoveryRequester.CreateMessage(timeProvider)).ConfigureAwait(false);
+            await BoundedPublish.PublishAsync(eventHub, CkMethodHandlerDiscoveryRequester.CreateMessage(timeProvider),
+                CkMethodHandlerDiscoveryRequester.PublishTimeout, timeProvider, CancellationToken.None).ConfigureAwait(false);
         }
         catch (Exception e)
         {

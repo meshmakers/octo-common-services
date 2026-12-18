@@ -4,6 +4,7 @@ using Meshmakers.Octo.Services.Methods;
 using Meshmakers.Octo.Services.Methods.Authorization;
 using Meshmakers.Octo.Services.Methods.Handlers;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Diagnostics.HealthChecks;
 using Microsoft.Extensions.Options;
 
 // ReSharper disable once CheckNamespace
@@ -42,7 +43,7 @@ public static class CkMethodServiceCollectionExtensions
             ServiceDescriptor.Singleton<IValidateOptions<CkMethodHandlerOptions>, CkMethodHandlerOptionsValidator>());
         services.AddOptions<CkMethodLimitsOptions>().BindConfiguration(CkMethodLimitsOptions.SectionName);
         services.AddOptions<CkMethodDispatcherOptions>().BindConfiguration(CkMethodDispatcherOptions.SectionName);
-        services.TryAddSingleton(TimeProvider.System);
+        services.AddCkMethodAnnouncements();
         services.TryAddSingleton<ICkMethodValidationCacheLoader, CkMethodValidationCacheLoader>();
         services.TryAddSingleton<ICkMethodDefinitionSource, CkCacheMethodDefinitionSource>();
         services.TryAddSingleton<CkMethodRegistrationValidator>();
@@ -62,6 +63,25 @@ public static class CkMethodServiceCollectionExtensions
             services.AddHostedService<CkMethodHandlerHeartbeatService>();
         }
 
+        return services;
+    }
+
+    /// <summary>
+    ///     Registers <see cref="CkMethodAnnouncementPublisher" /> and the health check <c>CkMethodAnnouncements</c>
+    ///     (Degraded while announcements fail, no <c>ready</c> tag). <see cref="AddCkMethodHandlers" /> includes it; a host
+    ///     that announces methods it only knows at run time calls it itself. May be called more than once.
+    /// </summary>
+    public static IServiceCollection AddCkMethodAnnouncements(this IServiceCollection services)
+    {
+        if (services.Any(d => d.ServiceType == typeof(CkMethodAnnouncementPublisher)))
+        {
+            return services;
+        }
+
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddSingleton<CkMethodAnnouncementPublisher>();
+        services.AddHealthChecks().AddCheck<CkMethodAnnouncementHealthCheck>(CkMethodAnnouncementHealthCheck.Name,
+            HealthStatus.Degraded, ["eventhub"]);
         return services;
     }
 

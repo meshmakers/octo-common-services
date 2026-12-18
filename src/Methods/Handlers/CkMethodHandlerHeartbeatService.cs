@@ -1,4 +1,3 @@
-using Meshmakers.Octo.Common.DistributionEventHub.Services;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -6,17 +5,21 @@ using Microsoft.Extensions.Options;
 namespace Meshmakers.Octo.Services.Methods.Handlers;
 
 /// <summary>
-///     Re-announces the handler instance every <see cref="CkMethodHandlerOptions.HeartbeatInterval" /> and, on
-///     graceful shutdown, publishes <c>CkMethodHandlerWithdrawn</c> before removing the method endpoints. The bus is
-///     still running at that point: common-services never stops it (contract C12).
+///     Re-announces the handler instance every <see cref="CkMethodHandlerOptions.HeartbeatInterval" />, sooner after an
+///     announcement that could not be sent, and, on graceful shutdown, publishes <c>CkMethodHandlerWithdrawn</c> before
+///     removing the method endpoints. The bus is still running at that point: common-services never stops it (contract
+///     C12). Every step has a time limit: without a broker neither the loop nor the shutdown waits for its return.
 /// </summary>
 internal sealed class CkMethodHandlerHeartbeatService(
     CkMethodHandlerInstance instance,
-    IDistributionEventHubService eventHub,
+    CkMethodAnnouncementPublisher publisher,
     IOptions<CkMethodHandlerOptions> options,
     TimeProvider timeProvider,
     ILogger<CkMethodHandlerHeartbeatService> logger) : IHostedService, IAsyncDisposable
 {
+    /// <summary>Time for removing all method endpoints; what is left is removed with the process.</summary>
+    internal static readonly TimeSpan RemoveEndpointsTimeLimit = TimeSpan.FromSeconds(10);
+
     private readonly CancellationTokenSource _stopping = new();
     private Task? _loop;
 
@@ -47,22 +50,19 @@ internal sealed class CkMethodHandlerHeartbeatService(
         }
 
         instance.MarkWithdrawn();
-        try
+        if (await publisher.WithdrawAsync(instance.CreateWithdrawal(), cancellationToken).ConfigureAwait(false))
         {
-            await eventHub.PublishAsync(instance.CreateWithdrawal(), cancellationToken).ConfigureAwait(false);
             logger.LogInformation("CK method handler {ServiceName}@{InstanceId} withdrawn", instance.ServiceName,
                 instance.InstanceId);
         }
-        catch (Exception e)
-        {
-            logger.LogWarning(e, "Publishing the CK method handler withdrawal failed");
-        }
 
+        using var limit = new CancellationTokenSource(RemoveEndpointsTimeLimit, timeProvider);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(limit.Token, cancellationToken);
         foreach (var handle in instance.TakeEndpointHandles())
         {
             try
             {
-                await handle.DisposeAsync().ConfigureAwait(false);
+                await handle.DisposeAsync().AsTask().WaitAsync(linked.Token).ConfigureAwait(false);
             }
             catch (Exception e)
             {
@@ -87,31 +87,27 @@ internal sealed class CkMethodHandlerHeartbeatService(
             return;
         }
 
-        using var timer = new PeriodicTimer(options.Value.HeartbeatInterval, timeProvider);
+        var interval = options.Value.HeartbeatInterval;
+        var retryDelay = interval < CkMethodAnnouncementPublisher.RetryDelay
+            ? interval
+            : CkMethodAnnouncementPublisher.RetryDelay;
         try
         {
-            while (await timer.WaitForNextTickAsync(cancellationToken).ConfigureAwait(false))
+            // FailingSince: the first announcement, sent by the startup service, may have failed already
+            var sent = publisher.FailingSince == null;
+            while (true)
             {
+                await Task.Delay(sent ? interval : retryDelay, timeProvider, cancellationToken).ConfigureAwait(false);
                 if (instance.Withdrawn)
                 {
                     return;
                 }
 
-                try
-                {
-                    await eventHub.PublishAsync(instance.CreateAnnouncement(), cancellationToken).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-                {
-                    return;
-                }
-                catch (Exception e)
-                {
-                    logger.LogWarning(e, "CK method handler heartbeat failed");
-                }
+                sent = await publisher.AnnounceAsync(instance.CreateAnnouncement(), cancellationToken)
+                    .ConfigureAwait(false);
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
             // stopping
         }

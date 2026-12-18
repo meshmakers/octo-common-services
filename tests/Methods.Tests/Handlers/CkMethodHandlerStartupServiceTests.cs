@@ -33,7 +33,7 @@ public class CkMethodHandlerStartupServiceTests
                 options.EndpointReadyTimeout = timeout;
             }
 
-            Sut = new CkMethodHandlerStartupService(Control, EventHub, Host.Instance, Host.BusConsumer,
+            Sut = new CkMethodHandlerStartupService(Control, Host.Publisher(EventHub), Host.Instance, Host.BusConsumer,
                 Options.Create(options), new FakeLogger<CkMethodHandlerStartupService>(Host.Logs));
         }
 
