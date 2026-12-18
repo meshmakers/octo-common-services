@@ -7,6 +7,11 @@ entries are grouped by work item until a release assigns the version.
 
 ### Added
 
+- **AB#11311** — `AddObservability()` exports the meter `Meshmakers.Octo.DistributionEventHub`: the gauge
+  `octo.eventhub.endpoint.faulted` and the counters `octo.eventhub.endpoint.faults` / `.recoveries` show a message endpoint
+  that stopped receiving after the broker refused its login. The health check `EventHubEndpoints` on `/health` comes with
+  the library. Additive, no change in the consuming service.
+
 - **AB#10950** — `CkImportPreCheckRequest` / `CkImportPreCheckResponse` (request/response on
   `QueueNames.CkImportPreCheckCommand` = `octo::asset-repo::ck-import-pre-check`, enum `CkImportPreCheckKind`): the bot
   service's CK import methods ask the asset repository to run its REST import pre-checks and to cache exactly the judged
