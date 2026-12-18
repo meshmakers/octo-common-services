@@ -140,10 +140,17 @@ public sealed class CkMethodHandlerOutageTests : IAsyncLifetime
     public async Task BrokerIsAwayForManyHeartbeats_IsAnnouncedAgain()
     {
         await _broker.StopBrokerAsync();
+        var gone = DateTime.UtcNow;
         await Task.Delay(TimeSpan.FromSeconds(60), TestContext.Current.CancellationToken);
+        var back = DateTime.UtcNow;
         await _broker.StartBrokerAsync();
 
         await WaitForNewAnnouncementAsync("after the long outage");
+
+        // What was abandoned during the outage must not arrive in a burst afterwards.
+        await Task.Delay(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+        var late = _received.Messages.Count(m => m.Timestamp > gone && m.Timestamp < back);
+        Assert.True(late <= 1, $"{late} announcements of the outage arrived after it. {_sends.Describe()}");
     }
 
     [Fact]
@@ -167,6 +174,9 @@ public sealed class CkMethodHandlerOutageTests : IAsyncLifetime
                 $"No announcement {when} within {Patience}. Sends of the handler host: {_sends.Describe()}");
             await Task.Delay(50, TestContext.Current.CancellationToken);
         }
+
+        TestContext.Current.TestOutputHelper?.WriteLine(
+            $"Announced {when} after {(DateTime.UtcNow - since).TotalSeconds:F1} s. {_sends.Describe()}");
     }
 
     private ServiceCollection BaseServices(string user, string password)
