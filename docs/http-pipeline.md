@@ -40,11 +40,19 @@ octo-distributedEventHub has restarted it (its `docs/DEVELOPER.md`, "Recovery af
 
 | Signal | Where | Value |
 |---|---|---|
-| Meter `Meshmakers.Octo.DistributionEventHub` | OTLP export, registered in `ObservabilityBuilder` | gauge `octo.eventhub.endpoint.faulted` (1 per faulted endpoint, 0 after the recovery; no series before the first fault), counters `octo.eventhub.endpoint.faults` and `octo.eventhub.endpoint.recoveries`; label `endpoint` |
+| Meter `Meshmakers.Octo.DistributionEventHub` | OTLP export, registered in `ObservabilityBuilder` | gauge `octo.eventhub.endpoint.faulted` (number of faulted endpoints per label; 0 after the recovery or when MassTransit retries the endpoint itself again; no series before the first fault), counters `octo.eventhub.endpoint.faults` and `octo.eventhub.endpoint.recoveries`; label `endpoint` |
 | Health check `EventHubEndpoints` | `/health` (Bearer token) | `Degraded` with the names of the faulted endpoints, `Healthy` after the recovery |
 
-The check has the tag `eventhub`, not `ready`: `/healthz/ready` and `/healthz/live` keep answering 200, because a broker
-outage must not take every service out of the load balancer.
+The label `endpoint` is the queue name with `*` for its random part, and `bus` for the reply endpoint of the command
+clients. Several endpoints can share a label, so alert on `> 0`, not on `== 1`. `/health` shows the full queue names. A gauge
+of 0 does not prove a recovery: an endpoint that MassTransit retries, for example because another replica holds its exclusive
+queue, is at 0 and still receives nothing. `octo.eventhub.endpoint.recoveries` counts only real recoveries.
+
+`/healthz/ready` and `/healthz/live` keep answering 200 when the fault comes after a successful start, because a broker outage
+must not take every service out of the load balancer. Two things ensure this: `EventHubEndpoints` has the tag `eventhub`, not
+`ready`, and `AddOctoServiceInfrastructure` sets `AutomaticallyStartBusDuringStartup = false`, which removes the tag `ready`
+from MassTransit's check `masstransit-bus`. A host that sets it back to `true` gets a readiness that follows the bus. A login
+refused during the start is different: the bus start is part of the initialization pass, so that pass fails and the host stops.
 
 **`EventHubEndpoints` alone is not enough for the readiness of an adapter.** When the bus is stopped and started while the
 broker is unreachable and the broker then refuses the login, the second start returns without an error although nothing is

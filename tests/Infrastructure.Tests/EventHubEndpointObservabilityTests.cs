@@ -42,17 +42,18 @@ public class EventHubEndpointObservabilityTests
     }
 
     [Fact]
-    public async Task HealthCheck_IsRegisteredByTheInfrastructure_AndNotPartOfTheReadiness()
+    public async Task BusHealthChecks_AreRegisteredByTheInfrastructure_AndNotPartOfTheReadiness()
     {
         var services = new ServiceCollection();
         services.AddLogging();
         services.AddOctoServiceInfrastructure("probe-endpoint");
         await using var provider = services.BuildServiceProvider();
 
-        var check = Assert.Single(provider.GetRequiredService<IOptions<HealthCheckServiceOptions>>().Value.Registrations,
-            r => r.Name == "EventHubEndpoints");
+        var registrations = provider.GetRequiredService<IOptions<HealthCheckServiceOptions>>().Value.Registrations;
 
-        Assert.DoesNotContain("ready", check.Tags);
+        Assert.DoesNotContain("ready", Assert.Single(registrations, r => r.Name == "EventHubEndpoints").Tags);
+        // Has the tag unless the infrastructure starts the bus itself (AutomaticallyStartBusDuringStartup = false).
+        Assert.DoesNotContain("ready", Assert.Single(registrations, r => r.Name == "masstransit-bus").Tags);
     }
 
     private static void Call(object metrics, string method) =>
