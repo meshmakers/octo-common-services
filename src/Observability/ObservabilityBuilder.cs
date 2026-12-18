@@ -130,6 +130,10 @@ internal class ObservabilityBuilder(
             // Deprecated REST operations (AB#8421) - octo.rest.deprecated.calls from RestDeprecationMetrics. A constant
             // reference: RestDeprecation is a dependency of this package, so a rename fails the build here.
             .AddMeter(RestDeprecationMetrics.MeterName)
+            // Message endpoints that stopped receiving - octo.eventhub.endpoint.faulted / .faults / .recoveries
+            // from octo-distributedEventHub. A string: the library keeps its constant internal and this package does not
+            // depend on it. EventHubEndpointObservabilityTests runs the library's own instruments against this list.
+            .AddMeter("Meshmakers.Octo.DistributionEventHub")
             .AddPrometheusExporter();
 
             // AB#5430: metrics had a Prometheus scrape endpoint and nothing else, while tracing

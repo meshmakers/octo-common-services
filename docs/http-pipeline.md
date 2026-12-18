@@ -1,6 +1,6 @@
 ---
-description: HTTP surface every host shares: /metrics and /health, tenant middleware, tenantId route constraint, CORS and the token cookie.
-applies_to: src/Observability/**, src/Infrastructure/Routing/**, src/Infrastructure/Cors/**, src/**/TenantMiddleware.cs, src/Infrastructure/Middleware/Cookie*.cs
+description: "HTTP surface every host shares: /metrics and /health, message endpoint signals, tenant middleware, tenantId route constraint, CORS and the token cookie."
+applies_to: ["src/Observability/**", "src/Infrastructure/Routing/**", "src/Infrastructure/Cors/**", "src/**/TenantMiddleware.cs", "src/Infrastructure/Middleware/Cookie*.cs"]
 ---
 
 # HTTP pipeline
@@ -31,6 +31,30 @@ consumers (Studio / MeshBoard `HealthService`) send the user's token. `/healthz/
 if `/health` becomes anonymous again. Its Kestrel listeners bind port 0 (the operating system picks a free port at bind time);
 `PrometheusEndpointTests` needs the metrics port in the configuration before the host is built, so it probes two distinct free
 ports and repeats the start with fresh ports when another process took one of them in between ("address already in use").
+
+## Message endpoints: meter and health check
+
+A receive endpoint that gave up after the broker refused its login gets no messages until the library in
+octo-distributedEventHub has restarted it (its `docs/DEVELOPER.md`, "Recovery after a broker outage"). A service that calls
+`AddOctoServiceInfrastructure(<address>)`, `AddObservability()` and `MapObservability()` shows this without code of its own:
+
+| Signal | Where | Value |
+|---|---|---|
+| Meter `Meshmakers.Octo.DistributionEventHub` | OTLP export, registered in `ObservabilityBuilder` | gauge `octo.eventhub.endpoint.faulted` (1 per faulted endpoint, 0 after the recovery; no series before the first fault), counters `octo.eventhub.endpoint.faults` and `octo.eventhub.endpoint.recoveries`; label `endpoint` |
+| Health check `EventHubEndpoints` | `/health` (Bearer token) | `Degraded` with the names of the faulted endpoints, `Healthy` after the recovery |
+
+The check has the tag `eventhub`, not `ready`: `/healthz/ready` and `/healthz/live` keep answering 200, because a broker
+outage must not take every service out of the load balancer.
+
+**`EventHubEndpoints` alone is not enough for the readiness of an adapter.** When the bus is stopped and started while the
+broker is unreachable and the broker then refuses the login, the second start returns without an error although nothing is
+received yet. In that state `EventHubEndpoints` is `Healthy` and the gauge shows no fault. Only the warning
+`Broker login still fails` and MassTransit's own check `masstransit-bus` (`Unhealthy`) show it. An adapter can take this path,
+because it retries a failed startup with a shutdown and a start. Its readiness must therefore also look at the state of the
+bus, and an alert must also match that warning.
+
+Test: `tests/Infrastructure.Tests/EventHubEndpointObservabilityTests.cs` (the library's own instruments and health check
+registration against `AddObservability()`).
 
 ## Outgoing HTTP client logs carry no header values
 
