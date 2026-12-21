@@ -136,6 +136,35 @@ public sealed class CkMethodHandlerOutageTests : IAsyncLifetime
         await WaitForNewAnnouncementAsync("after the restart");
     }
 
+    /// <summary>
+    ///     The moment of the fault seen in a dump of a hanging service: the broker closes the channel (320) while an
+    ///     announcement waits for its publisher confirm. RabbitMQ.Client 7.2 disposes such a channel without failing the
+    ///     open confirm, so that publish never returns by itself; the heartbeat must not wait for it, and the abandoned wait
+    ///     must end too.
+    /// </summary>
+    [Fact]
+    public async Task BrokerClosesTheChannelWhileAnAnnouncementWaitsForItsConfirm_IsAnnouncedAgain()
+    {
+        // The alarm is raised before the announcement leaves: the broker does not read it, so its confirm cannot come.
+        await _sends.InterceptNextAsync(_broker.BlockPublishersAsync);
+        await Task.Delay(TimeSpan.FromSeconds(2), TestContext.Current.CancellationToken);
+        Assert.Equal("not completed", _sends.InterceptedState);
+
+        await _broker.CloseAllConnectionsAsync("confirm pending test");
+        await _broker.UnblockPublishersAsync();
+
+        await WaitForNewAnnouncementAsync("after the channel was closed under a pending confirm");
+
+        // The abandoned publish was cancelled: no wait of it is left behind.
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
+        while (_sends.InterceptedState == "not completed" && DateTime.UtcNow < deadline)
+        {
+            await Task.Delay(50, TestContext.Current.CancellationToken);
+        }
+
+        Assert.NotEqual("not completed", _sends.InterceptedState);
+    }
+
     [Fact]
     public async Task BrokerIsAwayForManyHeartbeats_IsAnnouncedAgain()
     {
@@ -242,6 +271,7 @@ public sealed class CkMethodHandlerOutageTests : IAsyncLifetime
     {
         private readonly ConcurrentDictionary<Guid, (DateTime Started, string State)> _sends = new();
         private Func<Task>? _interception;
+        private Guid? _interceptedId;
         private TaskCompletionSource _intercepted = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         /// <summary>Completes when <paramref name="action" /> has run and the send goes on.</summary>
@@ -251,6 +281,10 @@ public sealed class CkMethodHandlerOutageTests : IAsyncLifetime
             Volatile.Write(ref _interception, action);
             return _intercepted.Task;
         }
+
+        /// <summary>The state of the send that was intercepted last, <c>null</c> before one was.</summary>
+        public string? InterceptedState =>
+            _interceptedId is { } id && _sends.TryGetValue(id, out var send) ? send.State : null;
 
         public string Describe()
         {
@@ -270,6 +304,7 @@ public sealed class CkMethodHandlerOutageTests : IAsyncLifetime
             _sends[context.MessageId!.Value] = (DateTime.UtcNow, "not completed");
             if (Interlocked.Exchange(ref _interception, null) is { } action)
             {
+                _interceptedId = context.MessageId!.Value;
                 await action();
                 _intercepted.TrySetResult();
             }

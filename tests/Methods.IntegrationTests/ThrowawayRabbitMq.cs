@@ -58,6 +58,17 @@ public sealed class ThrowawayRabbitMq : IAsyncDisposable
 
     public Task AcceptVictimLoginsAsync() => ControlAsync("change_password", VictimUser, VictimPassword);
 
+    /// <summary>
+    ///     The broker raises its memory alarm: it stops reading from every connection that publishes, so a message that is
+    ///     on its way is neither routed nor confirmed. Connections stay open and the broker still closes them.
+    /// </summary>
+    public Task BlockPublishersAsync() => ControlAsync("set_vm_memory_high_watermark", "0");
+
+    public Task UnblockPublishersAsync() => ControlAsync("set_vm_memory_high_watermark", "0.4");
+
+    /// <summary>The broker closes every connection with CONNECTION_FORCED (320), as at its own shutdown.</summary>
+    public Task CloseAllConnectionsAsync(string reason) => ControlAsync("close_all_connections", reason);
+
     /// <summary>The broker freezes: connections stay open, nothing is answered or confirmed.</summary>
     public Task FreezeAsync() => _container.PauseAsync();
 
