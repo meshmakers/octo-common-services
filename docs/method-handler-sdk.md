@@ -163,6 +163,15 @@ interval and TTL, and a dispatcher expires an entry at *receipt time plus the an
   (`Methods:Dispatcher:RegistryWarmUp`, 20 s) must stay longer than the heartbeat interval of the hosts. After the last handler of a
   method went away, calls wait `Methods:Dispatcher:HandlerHandOver` (3 s) for a successor before they are refused.
 
+**Broker outage.** An announcement that is not sent within 10 s is cancelled and repeated 2 s later, for as long as the outage lasts,
+so the methods are announced again at most 12 s after the bus of the service is connected again (the transport itself may take up to
+about 40 s to reconnect). No restart of the service is needed. The service logs one warning when announcements begin to fail
+(`CK method announcements fail`) and one information when they are sent again (`CK method announcements recovered after`); meanwhile the
+health check `CkMethodAnnouncements` on `/health` is `Degraded`. It has no `ready` tag, so an outage neither restarts the service nor takes
+it out of the load balancer. A first announcement that fails does not fail the start, the heartbeat repeats it. At shutdown the withdrawal
+is limited to 5 s and removing the endpoints to 10 s. A host that announces methods it only knows at run time registers
+`AddCkMethodAnnouncements()` and sends through `CkMethodAnnouncementPublisher`.
+
 ## 5. Unit-testing a handler
 
 ```csharp

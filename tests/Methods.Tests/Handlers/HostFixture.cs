@@ -1,3 +1,4 @@
+using Meshmakers.Octo.Common.DistributionEventHub.Services;
 using Meshmakers.Octo.ConstructionKit.Contracts.DataTransferObjects;
 using Meshmakers.Octo.Services.Methods.Authorization;
 using Meshmakers.Octo.Services.Methods.Handlers;
@@ -67,6 +68,9 @@ internal sealed class HostFixture
             new FakeLogger<CkMethodBusConsumer>(fixture.Logs));
         return fixture;
     }
+
+    public CkMethodAnnouncementPublisher Publisher(IDistributionEventHubService eventHub) =>
+        new(eventHub, Time, new FakeLogger<CkMethodAnnouncementPublisher>(Logs));
 
     public DateTime InSeconds(int seconds) => Time.GetUtcNow().UtcDateTime.AddSeconds(seconds);
 

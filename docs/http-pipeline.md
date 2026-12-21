@@ -41,6 +41,7 @@ octo-distributedEventHub has restarted it (its `docs/DEVELOPER.md`, "Recovery af
 | Signal | Where | Value |
 |---|---|---|
 | Meter `Meshmakers.Octo.DistributionEventHub` | OTLP export, registered in `ObservabilityBuilder` | gauge `octo.eventhub.endpoint.faulted` (number of faulted endpoints per label; 0 after the recovery or when MassTransit retries the endpoint itself again; no series before the first fault), counters `octo.eventhub.endpoint.faults` and `octo.eventhub.endpoint.recoveries`; label `endpoint` |
+| Health check `CkMethodAnnouncements` (hosts of CK methods) | `/health` (Bearer token) | `Degraded` while the service cannot announce its CK methods, `Healthy` after the recovery |
 | Health check `EventHubEndpoints` | `/health` (Bearer token) | `Degraded` with the names of the faulted endpoints, `Healthy` after the recovery |
 
 The label `endpoint` is the queue name with `*` for its random part, and `bus` for the reply endpoint of the command

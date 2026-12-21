@@ -20,7 +20,7 @@ public class CkMethodHandlerHeartbeatServiceTests
         var host = HostFixture.With(new ChangePasswordHandler(), TestData.Definition());
         host.Instance.Started.SetResult();
         var eventHub = A.Fake<IDistributionEventHubService>();
-        var heartbeat = new CkMethodHandlerHeartbeatService(host.Instance, eventHub,
+        var heartbeat = new CkMethodHandlerHeartbeatService(host.Instance, host.Publisher(eventHub),
             Options.Create(new CkMethodHandlerOptions()), host.Time,
             new FakeLogger<CkMethodHandlerHeartbeatService>(host.Logs));
         var cancellationToken = TestContext.Current.CancellationToken;

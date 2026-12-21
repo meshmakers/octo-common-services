@@ -5,6 +5,16 @@ entries are grouped by work item until a release assigns the version.
 
 ## Unreleased
 
+### Fixed
+
+- **AB#11350** — A service announces its CK methods again after a broker outage without a restart. An announcement has a time
+  limit of 10 s and is repeated 2 s after a failure; before, one publish that never returned ended the heartbeat for good. New
+  public `CkMethodAnnouncementPublisher` and `AddCkMethodAnnouncements()` (included in `AddCkMethodHandlers`), one warning per
+  outage and one information for its end, health check `CkMethodAnnouncements` (`Degraded`, no `ready` tag). Discovery answers,
+  the discovery request at start, the withdrawal (5 s) and removing the endpoints at shutdown (10 s) are limited too. Behaviour
+  change: a first announcement that cannot be sent no longer fails the start, the heartbeat repeats it. Docs:
+  `docs/method-handler-sdk.md`.
+
 ### Added
 
 - **AB#11311** — `AddObservability()` exports the meter `Meshmakers.Octo.DistributionEventHub`: the gauge

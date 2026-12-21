@@ -14,7 +14,7 @@ namespace Meshmakers.Octo.Services.Methods.Handlers;
 /// </summary>
 internal sealed class CkMethodHandlerStartupService(
     IEventHubControl eventHubControl,
-    IDistributionEventHubService eventHub,
+    CkMethodAnnouncementPublisher publisher,
     CkMethodHandlerInstance instance,
     CkMethodBusConsumer consumer,
     IOptions<CkMethodHandlerOptions> options,
@@ -47,9 +47,13 @@ internal sealed class CkMethodHandlerStartupService(
 
             await WaitUntilReadyAsync(endpoints).ConfigureAwait(false);
 
-            await eventHub.PublishAsync(instance.CreateAnnouncement()).ConfigureAwait(false);
-            logger.LogInformation("CK method handler {ServiceName}@{InstanceId} announced {MethodCount} method(s)",
-                instance.ServiceName, instance.InstanceId, instance.MethodIds.Count);
+            // A broker that goes away right here does not fail the start: the heartbeat repeats the announcement.
+            if (await publisher.AnnounceAsync(instance.CreateAnnouncement()).ConfigureAwait(false))
+            {
+                logger.LogInformation("CK method handler {ServiceName}@{InstanceId} announced {MethodCount} method(s)",
+                    instance.ServiceName, instance.InstanceId, instance.MethodIds.Count);
+            }
+
             instance.Started.TrySetResult();
         }
         catch (Exception e)

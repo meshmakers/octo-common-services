@@ -58,7 +58,7 @@ internal sealed class CkMethodHandlerInstance(
         (Assembly.GetEntryAssembly() ?? typeof(CkMethodHandlerInstance).Assembly)
         .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
 
-    /// <summary>Completed when all endpoints are ready and the first announcement is sent.</summary>
+    /// <summary>Completed when all endpoints are ready and the first announcement was tried; the heartbeat repeats a failed one.</summary>
     public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     public bool Withdrawn { get; private set; }

@@ -63,6 +63,10 @@ and registry (F3.2/F3.3) and the pipeline handler are other stories. Developer g
   `Methods:Ttl`, env `OCTO_Methods__HeartbeatInterval` / `OCTO_Methods__Ttl`), withdraw before
   the endpoints are removed on graceful stop, `AddCkMethodHandlerDiscovery()` in the `AddDistributionEventHub` configuration
   answers dispatcher discovery with an immediate announcement.
+  All of them go through the public `CkMethodAnnouncementPublisher` (registered by `AddCkMethodAnnouncements()`, which `AddCkMethodHandlers`
+  includes): 10 s time limit per announcement, 5 s per withdrawal, a failed announcement is repeated after 2 s, one warning per outage,
+  health check `CkMethodAnnouncements` (`Degraded`, no `ready` tag). Never await a bus publish in a loop, a consumer or a shutdown
+  without a time limit (`BoundedPublish`).
 - **Startup validation** (`Methods:ValidateRegistrations`, default on): every registration is checked against the CK cache of the
   system tenant (or `Methods:ValidationTenantIds`): unknown method id, a CK parameter without a property on `TParameters`,
   scalar type mismatch, a required property without a CK parameter, result/no-result mismatch. A failure stops the service
