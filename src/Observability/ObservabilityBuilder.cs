@@ -193,6 +193,12 @@ internal class ObservabilityBuilder(
             // in OTEL_DOTNET_AUTO_TRACES_ADDITIONAL_SOURCES in the charts to leave the pod through the injector.
             tracing.AddSource("MassTransit");
 
+            // Wolverine (the event hub's events, AB#11755) emits its send/process spans on the ActivitySource "Wolverine"
+            // and takes the parent from the W3C trace context in the message headers, so an event published by a service
+            // on the MassTransit package and consumed by one on the Wolverine package is still one trace. Like
+            // "MassTransit" it must be listed in OTEL_DOTNET_AUTO_TRACES_ADDITIONAL_SOURCES in the charts.
+            tracing.AddSource("Wolverine");
+
             // MongoDB.Driver 3.x emits one CLIENT span per command on its own ActivitySource
             // (TracingOptions are on by default) — but only when someone listens. The injected
             // auto-instrumentation only covers the 2.x driver, so without this subscription every
