@@ -1,5 +1,5 @@
 using System.Collections.Concurrent;
-using MassTransit;
+using Meshmakers.Octo.Common.DistributionEventHub;
 using Meshmakers.Octo.Common.DistributionEventHub.Configuration.Options;
 using Meshmakers.Octo.Common.DistributionEventHub.Consumers;
 using Meshmakers.Octo.Common.DistributionEventHub.Services;
@@ -59,6 +59,7 @@ public sealed class CkMethodHandlerOutageTests : IAsyncLifetime
             c.AddCkMethodHandlerDiscovery();
         });
         handler.AddSingleton<ICkMethodDefinitionSource, NoDefinitions>(); // no CK cache in this host
+        _sends.DecorateEventHubService(handler);
         handler.AddSingleton<ICkMethodAuthorizationEvaluator, AllowAnyCallerEvaluator>();
         handler.AddCkMethodHandlers("Handler", m => m.Handle<Handler>(MethodId));
         handler.Configure<CkMethodHandlerOptions>(o =>
@@ -68,7 +69,6 @@ public sealed class CkMethodHandlerOutageTests : IAsyncLifetime
             o.ValidateRegistrations = false;
         });
         _handler = handler.BuildServiceProvider();
-        _handler.GetRequiredService<IBusControl>().ConnectSendObserver(_sends);
         await StartBusAsync(_handler);
         _heartbeat = _handler.GetServices<IHostedService>().OfType<CkMethodHandlerHeartbeatService>().Single();
         await _heartbeat.StartAsync(CancellationToken.None);
@@ -266,13 +266,30 @@ public sealed class CkMethodHandlerOutageTests : IAsyncLifetime
         }
     }
 
-    /// <summary>Follows every announcement on its way to the broker and can break the broker right before one leaves.</summary>
-    private sealed class AnnouncementSends : ISendObserver
+    /// <summary>
+    ///     Follows every announcement on its way to the broker and can break the broker right before one leaves. It sits in
+    ///     front of the event hub service of the handler host, so it sees the announcement whatever transport carries it.
+    /// </summary>
+    private sealed class AnnouncementSends : IDistributionEventHubService
     {
         private readonly ConcurrentDictionary<Guid, (DateTime Started, string State)> _sends = new();
+        private IDistributionEventHubService _inner = null!;
         private Func<Task>? _interception;
         private Guid? _interceptedId;
         private TaskCompletionSource _intercepted = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        /// <summary>Puts this observer in front of the hub service the registration of the host created.</summary>
+        public void DecorateEventHubService(ServiceCollection services)
+        {
+            var descriptor = services.Last(d => d.ServiceType == typeof(IDistributionEventHubService));
+            services.Remove(descriptor);
+            services.AddSingleton<IDistributionEventHubService>(provider =>
+            {
+                _inner = (IDistributionEventHubService)ActivatorUtilities.CreateInstance(provider,
+                    descriptor.ImplementationType!);
+                return this;
+            });
+        }
 
         /// <summary>Completes when <paramref name="action" /> has run and the send goes on.</summary>
         public Task InterceptNextAsync(Func<Task> action)
@@ -294,35 +311,59 @@ public sealed class CkMethodHandlerOutageTests : IAsyncLifetime
                        $"started {(DateTime.UtcNow - s.Started).TotalSeconds:F0} s ago: {s.State}"));
         }
 
-        public async Task PreSend<T>(SendContext<T> context) where T : class
+        public async Task PublishAsync<T>(T message, CancellationToken? cancellationToken = null) where T : class
         {
-            if (context.Message is not CkMethodHandlerAnnounced)
+            if (message is not CkMethodHandlerAnnounced announcement)
             {
+                await _inner.PublishAsync(message, cancellationToken).ConfigureAwait(false);
                 return;
             }
 
-            _sends[context.MessageId!.Value] = (DateTime.UtcNow, "not completed");
-            if (Interlocked.Exchange(ref _interception, null) is { } action)
+            var id = announcement.CorrelationId;
+            _sends[id] = (DateTime.UtcNow, "not completed");
+            try
             {
-                _interceptedId = context.MessageId!.Value;
-                await action();
-                _intercepted.TrySetResult();
+                if (Interlocked.Exchange(ref _interception, null) is { } action)
+                {
+                    _interceptedId = id;
+                    await action().ConfigureAwait(false);
+                    _intercepted.TrySetResult();
+                }
+
+                await _inner.PublishAsync(message, cancellationToken).ConfigureAwait(false);
+                End(id, "sent");
+            }
+            catch (Exception e)
+            {
+                End(id, $"failed ({e.GetType().Name})");
+                throw;
             }
         }
 
-        public Task PostSend<T>(SendContext<T> context) where T : class => EndAsync(context, "sent");
+        private void End(Guid id, string state) => _sends[id] = _sends[id] with { State = state };
 
-        public Task SendFault<T>(SendContext<T> context, Exception exception) where T : class =>
-            EndAsync(context, $"failed ({exception.GetType().Name})");
+        public Task<Task> SendAsync<T>(Uri address, T message, CancellationToken? cancellationToken = null)
+            where T : class => _inner.SendAsync(address, message, cancellationToken);
 
-        private Task EndAsync<T>(SendContext<T> context, string state) where T : class
-        {
-            if (context.Message is CkMethodHandlerAnnounced)
-            {
-                _sends[context.MessageId!.Value] = _sends[context.MessageId!.Value] with { State = state };
-            }
+        public Task ScheduleRecurringSendAsync<T>(T message, string destinationQueueAddress,
+            RecurringSchedulingOptions recurringSchedulingOptions) where T : class =>
+            _inner.ScheduleRecurringSendAsync(message, destinationQueueAddress, recurringSchedulingOptions);
 
-            return Task.CompletedTask;
-        }
+        public Task CancelScheduledRecurringSendAsync(string scheduleId, string scheduleGroup) =>
+            _inner.CancelScheduledRecurringSendAsync(scheduleId, scheduleGroup);
+
+        public Task SendToExchangeAsync<T>(string exchangeName, string routingKey, T message,
+            CancellationToken? cancellationToken = null) where T : class =>
+            _inner.SendToExchangeAsync(exchangeName, routingKey, message, cancellationToken);
+
+        public Task<TResponse> GetCommandResponseAsync<TRequest, TResponse>(string commandAddress, TRequest request,
+            CancellationToken cancellationToken = default, TimeSpan? timeout = default)
+            where TRequest : class where TResponse : class =>
+            _inner.GetCommandResponseAsync<TRequest, TResponse>(commandAddress, request, cancellationToken, timeout);
+
+        public Task<TResponse> GetCommandResponseAsync<TRequest, TResponse>(string commandAddress, TRequest request,
+            CommandSendOptions options, CancellationToken cancellationToken = default)
+            where TRequest : class where TResponse : class =>
+            _inner.GetCommandResponseAsync<TRequest, TResponse>(commandAddress, request, options, cancellationToken);
     }
 }
