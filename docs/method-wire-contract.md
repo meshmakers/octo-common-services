@@ -11,7 +11,7 @@ and operations (F3.6).
 
 Namespace `Meshmakers.Octo.Services.Contracts.DistributionEventHub.Methods`
 (`src/Contracts/DistributionEventHub/Methods/`, package `Meshmakers.Octo.Services.Contracts`). The types are plain
-records without MassTransit attributes. They are serialized by the event hub (System.Text.Json, camelCase, nulls
+records without bus attributes. They are serialized by the event hub (System.Text.Json, camelCase, nulls
 written, `SystemTextJsonMessageSerializer.Options`). The golden files in `tests/Contracts.Tests/Methods/Golden/` pin the
 serialized form of every message; a wire change fails `MethodWireContractTests`.
 

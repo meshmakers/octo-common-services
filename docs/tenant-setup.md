@@ -163,7 +163,7 @@ the first start (System.Communication 4.20.0 -> 4.21.0: ~10 min for 34 tenants o
   within `TenantInitializationOptions.RunningBudget` the check `TenantInitialization` reports **Degraded** with the
   data entry `octo.readiness.notReady = true` (logged at Warning). The readiness endpoint of `MapObservability`
   (`/healthz/ready`, and `/health`) answers **503** for a Degraded result that carries this marker
-  (`ReadinessHealthCheck`, Observability); any other Degraded check (for example the MassTransit bus check, also tagged
+  (`ReadinessHealthCheck`, Observability); any other Degraded check (for example the event hub's bus check `masstransit-bus` (name kept), also tagged
   `ready`) keeps 200 as before. The check is **Unhealthy** (503, logged at Error) only when the pass failed or runs
   longer than its budget. The `Startup` check (`StartupHealthCheck`) uses the same marker while the startup task runs.
   A service that maps its own readiness endpoint instead of `MapObservability` must set

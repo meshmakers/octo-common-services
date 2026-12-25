@@ -1,5 +1,4 @@
 using FakeItEasy;
-using MassTransit;
 using Meshmakers.Octo.Common.DistributionEventHub.Services;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Methods;
 using Meshmakers.Octo.Services.Methods.Handlers;
@@ -17,14 +16,15 @@ public class CkMethodHandlerStartupServiceTests
         public Rig(TimeSpan? readyTimeout = null)
         {
             Host = HostFixture.With(new ChangePasswordHandler(), TestData.Definition());
-            Ready = new TaskCompletionSource<ReceiveEndpointReady>(TaskCreationOptions.RunContinuationsAsynchronously);
-            var endpoint = A.Fake<HostReceiveEndpointHandle>();
-            A.CallTo(() => endpoint.Ready).Returns(Ready.Task);
+            Ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var endpoint = A.Fake<EndpointHandle>();
+            A.CallTo(() => endpoint.WaitUntilReadyAsync(A<CancellationToken>._))
+                .ReturnsLazily((CancellationToken ct) => Ready.Task.WaitAsync(ct));
 
             Control = A.Fake<IEventHubControl>();
             A.CallTo(() => Control.RegisterCommandConsumer(A<string>._,
                     A<ExecuteDeliveredCommandHandler<CkMethodRequest>>._, A<CommandConsumerOptions>._))
-                .Returns(new EndpointHandle(endpoint));
+                .Returns(endpoint);
             EventHub = A.Fake<IDistributionEventHubService>();
 
             var options = new CkMethodHandlerOptions();
@@ -38,7 +38,7 @@ public class CkMethodHandlerStartupServiceTests
         }
 
         public HostFixture Host { get; }
-        public TaskCompletionSource<ReceiveEndpointReady> Ready { get; }
+        public TaskCompletionSource Ready { get; }
         public IEventHubControl Control { get; }
         public IDistributionEventHubService EventHub { get; }
         public CkMethodHandlerStartupService Sut { get; }
@@ -60,7 +60,7 @@ public class CkMethodHandlerStartupServiceTests
         rig.AssertAnnouncements(0);
         Assert.False(rig.Host.Instance.Started.Task.IsCompleted);
 
-        rig.Ready.SetResult(default!);
+        rig.Ready.SetResult();
         await starting.WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
 
         rig.AssertAnnouncements(1);
@@ -71,7 +71,7 @@ public class CkMethodHandlerStartupServiceTests
     public async Task Endpoints_AreSharedAndSuppressFaults()
     {
         var rig = new Rig();
-        rig.Ready.SetResult(default!);
+        rig.Ready.SetResult();
 
         await rig.Sut.InitializeAsync();
 

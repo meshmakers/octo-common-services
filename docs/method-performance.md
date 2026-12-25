@@ -195,7 +195,7 @@ The bus test starts its own broker container with `RABBITMQ_SERVER_ADDITIONAL_ER
 
 ### Graceful stop: mechanism, rate, options
 
-**Mechanism** (MassTransit 8.5.10, read from the library; the timeline of one round confirmed it). A graceful stop of a handler host
+**Mechanism** (MassTransit 8.5.10, read from the library; the timeline of one round confirmed it). **Measured before AB#11755:** the handler endpoints now run on the event hub's own `CommandConsumerHost` (RabbitMQ.Client), so the library mechanism below is history and the rate numbers are not re-measured on it. A graceful stop of a handler host
 withdraws the instance, then stops the method endpoint. MassTransit marks the consumer as stopping (`IsStopping`) and only then sends
 `basic.cancel` to the broker. A delivery that the broker had already pushed to that consumer when the flag was set is neither started nor
 acknowledged: the consumer ignores it. It stays unacknowledged until the channel closes, and the broker then requeues it **flagged as
