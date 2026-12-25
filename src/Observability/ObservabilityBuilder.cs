@@ -186,12 +186,24 @@ internal class ObservabilityBuilder(
             // It also carries the call span ("CK method call") of the dispatcher and the bus handler span (AB#6920).
             tracing.AddSource("Meshmakers.Octo.Methods");
 
-            // MassTransit (the event hub) emits send/process spans on its own ActivitySource and writes the W3C trace
-            // context of the current activity into the message headers, so the handler of a CK method call over the bus
-            // joins the trace of the gateway (AB#6920: one trace gateway -> bus -> handler). Without a listener MassTransit
-            // creates no activity and the handler side starts a new trace. Like the sources above it must also be listed
-            // in OTEL_DOTNET_AUTO_TRACES_ADDITIONAL_SOURCES in the charts to leave the pod through the injector.
+            // The event hub's command path emits send/process spans on its own ActivitySource and writes the W3C trace
+            // context of the current activity into the request envelope (header MT-Activity-Id, the form MassTransit 8.5.12
+            // used), so the handler of a CK method call over the bus joins the trace of the gateway (AB#6920: one trace
+            // gateway -> bus -> handler; AB#11755: the source moved from "MassTransit" to the hub's own). Without a
+            // listener the hub creates no activity and the handler side starts a new trace. Like the sources above it must
+            // also be listed in OTEL_DOTNET_AUTO_TRACES_ADDITIONAL_SOURCES in the charts to leave the pod through the injector.
+            tracing.AddSource("Meshmakers.Octo.DistributionEventHub");
+
+            // MassTransit 8.5.12 emits the same spans on its source; replicas that still run on it during a rolling update
+            // to the event hub without MassTransit send and process commands in the same trace, so the source stays
+            // subscribed until no replica is left on MassTransit.
             tracing.AddSource("MassTransit");
+
+            // Wolverine (the event hub's events, AB#11755) emits its send/process spans on the ActivitySource "Wolverine"
+            // and takes the parent from the W3C trace context in the message headers, so an event published by a service
+            // on the MassTransit package and consumed by one on the Wolverine package is still one trace. Like
+            // "MassTransit" it must be listed in OTEL_DOTNET_AUTO_TRACES_ADDITIONAL_SOURCES in the charts.
+            tracing.AddSource("Wolverine");
 
             // MongoDB.Driver 3.x emits one CLIENT span per command on its own ActivitySource
             // (TracingOptions are on by default) — but only when someone listens. The injected

@@ -131,7 +131,7 @@ expiry = receipt time + the announced TTL, 45 s by default; a dispatcher asks fo
 leaves the process, and provides the tenant and contract version checks and diagnostics (`GetLiveHandlers`, `GetLastSeen`, `Snapshot`;
 the Studio view is F3.2). Before it became the gate it was advisory and the broker's mandatory flag decided; that meant one send per call of a method
 nobody serves, and the request carries the parameters (the new password of `User.ResetPassword-1`, `CreateUser-1`, ...) and the caller's
-access token. RabbitMQ returned it unroutable and did not store it, but it had reached the broker, and MassTransit logged every return as
+access token. RabbitMQ returned it unroutable and did not store it, but it had reached the broker, and MassTransit (before AB#11755) logged every return as
 `ERROR S-FAULT ... CkMethodRequest`. The rules now:
 
 * **No live handler, no send.** Without a live entry for the method the dispatcher answers `METHOD_HANDLER_NOT_AVAILABLE` /
@@ -160,7 +160,7 @@ access token. RabbitMQ returned it unroutable and did not store it, but it had r
 * **A live entry is not a guarantee.** The send stays mandatory. A handler that crashed (no withdrawal) stays live for at most its TTL; the
   first call in that window is sent and returned by the broker (`no-live-handler`), the entry is expired (`NoQueueBound`) and every
   further call is refused before the send. This window (one call per crashed instance, at most the TTL) is the remaining case in which a
-  request reaches the broker without a consumer; the S-FAULT line MassTransit writes for it holds the address, message id and type only,
+  request reaches the broker without a consumer; the log line the event hub writes for it holds the address, message id and type only,
   never the body.
 * **Races.** A handler that starts announces itself only after its endpoint accepts messages; a call in the milliseconds before the
   announcement arrives is refused (safe direction, the caller may retry). A graceful stop withdraws before the endpoints go, so new calls

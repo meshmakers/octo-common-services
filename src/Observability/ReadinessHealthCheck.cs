@@ -16,7 +16,7 @@ namespace Meshmakers.Octo.Services.Observability;
 ///         503 for such a report, so readiness stays false while nothing is logged at Error.
 ///     </para>
 ///     <para>
-///         Only the marker turns a Degraded report into 503. Any other Degraded check (for example the MassTransit bus
+///         Only the marker turns a Degraded report into 503. Any other Degraded check (for example the event hub's bus
 ///         check, also tagged <c>ready</c>) keeps the default status code 200. A check that has really failed returns
 ///         <see cref="HealthStatus.Unhealthy" /> as before (503, logged at Error).
 ///     </para>

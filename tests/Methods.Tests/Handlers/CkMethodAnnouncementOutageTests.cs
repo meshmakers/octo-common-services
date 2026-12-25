@@ -1,5 +1,4 @@
 using FakeItEasy;
-using MassTransit;
 using Meshmakers.Octo.Common.DistributionEventHub.Consumers;
 using Meshmakers.Octo.Common.DistributionEventHub.Services;
 using Meshmakers.Octo.Services.Contracts.DistributionEventHub.Methods;
@@ -125,9 +124,9 @@ public class CkMethodAnnouncementOutageTests
     public async Task Stop_WhileEveryPublishAndTheEndpointHang_EndsWithinItsTimeLimits()
     {
         await using var rig = new Rig(Hangs);
-        var endpoint = A.Fake<HostReceiveEndpointHandle>();
-        A.CallTo(() => endpoint.StopAsync(A<CancellationToken>._)).ReturnsLazily(Hangs);
-        rig.Host.Instance.AddEndpointHandle(new EndpointHandle(endpoint));
+        var endpoint = A.Fake<EndpointHandle>();
+        A.CallTo(() => endpoint.DisposeAsync()).ReturnsLazily(() => new ValueTask(Hangs()));
+        rig.Host.Instance.AddEndpointHandle(endpoint);
         await rig.StartAsync();
         await rig.AdvanceUntilAsync(() => rig.Tokens.Count >= 1);
         var start = rig.Host.Time.GetUtcNow();
@@ -167,12 +166,12 @@ public class CkMethodAnnouncementOutageTests
     public async Task ServiceStart_WhenTheFirstAnnouncementHangs_GoesOn_AndTheHeartbeatRepeatsItSoon()
     {
         await using var rig = new Rig(Hangs, Succeeds);
-        var endpoint = A.Fake<HostReceiveEndpointHandle>();
-        A.CallTo(() => endpoint.Ready).Returns(Task.FromResult<ReceiveEndpointReady>(null!));
+        var endpoint = A.Fake<EndpointHandle>();
+        A.CallTo(() => endpoint.WaitUntilReadyAsync(A<CancellationToken>._)).Returns(Task.CompletedTask);
         var control = A.Fake<IEventHubControl>();
         A.CallTo(() => control.RegisterCommandConsumer(A<string>._,
                 A<ExecuteDeliveredCommandHandler<CkMethodRequest>>._, A<CommandConsumerOptions>._))
-            .Returns(new EndpointHandle(endpoint));
+            .Returns(endpoint);
         var startup = new CkMethodHandlerStartupService(control, rig.Publisher, rig.Host.Instance, rig.Host.BusConsumer,
             Options.Create(new CkMethodHandlerOptions()), new FakeLogger<CkMethodHandlerStartupService>(rig.Host.Logs));
         await rig.Heartbeat.StartAsync(TestContext.Current.CancellationToken);

@@ -22,8 +22,8 @@ namespace Meshmakers.Octo.Services.Methods.IntegrationTests;
 
 /// <summary>
 ///     AB#6920 against a private RabbitMQ: a call over the bus is ONE trace from the gateway span through the dispatcher's
-///     call span and MassTransit's send/process spans to the handler span, and the meter reports it. The tracer provider is
-///     the one <c>AddObservability()</c> builds (so the test fails when <c>AddSource("MassTransit")</c> is removed), with an
+///     call span and the event hub's send/process spans to the handler span, and the meter reports it. The tracer provider is
+///     the one <c>AddObservability()</c> builds (so the test fails when <c>AddSource("Meshmakers.Octo.DistributionEventHub")</c> is removed), with an
 ///     in-memory exporter added.
 /// </summary>
 [Collection(RabbitMqCollection.Name)]
@@ -204,7 +204,7 @@ public sealed class CkMethodTraceAndMetricsBusTests(RabbitMqFixture rabbitMq) : 
         Assert.NotNull(probe.ActivityAtEntry);
         Assert.Equal(traceId, probe.ActivityAtEntry.TraceId.ToString());
 
-        // A span is exported when it ends. MassTransit ends its consume span after the handler answered, so the gateway can
+        // A span is exported when it ends. The event hub ends its process span after the handler answered, so the gateway can
         // hold the response before that bus span is exported (seen on loaded build agents). Wait until the chain from the
         // handler span to the call span is complete instead of reading it once.
         var (inTrace, call, handle, reachedCall, busSpans) = WalkFromHandlerToCall(spans, traceId);
@@ -227,14 +227,14 @@ public sealed class CkMethodTraceAndMetricsBusTests(RabbitMqFixture rabbitMq) : 
         Assert.Equal(MethodId, handle.GetTagItem("ck.method.id"));
 
         Assert.True(reachedCall, "the handler span does not descend from the call span");
-        Assert.True(busSpans >= 1, "no MassTransit span between the call span and the handler span");
+        Assert.True(busSpans >= 1, "no event hub span between the call span and the handler span");
         // nothing from the call leaked into a second trace
         Assert.DoesNotContain(spans.Snapshot(), s => s.OperationName == "CK method handle" && s.TraceId.ToString() != traceId);
     }
 
     /// <summary>
     ///     Walks up from the handler span by parent span id and reports whether it reaches the call span, counting the
-    ///     MassTransit spans on the way. Reads a snapshot of the exported spans (the exporter adds from other threads).
+    ///     event hub spans on the way. Reads a snapshot of the exported spans (the exporter adds from other threads).
     /// </summary>
     private static (List<Activity> InTrace, Activity? Call, Activity? Handle, bool ReachedCall, int BusSpans)
         WalkFromHandlerToCall(LockedCollection<Activity> spans, string traceId)
@@ -252,7 +252,7 @@ public sealed class CkMethodTraceAndMetricsBusTests(RabbitMqFixture rabbitMq) : 
         var cursor = handle;
         while (cursor.ParentSpanId != default && bySpanId.TryGetValue(cursor.ParentSpanId.ToString(), out var parent))
         {
-            if (parent.Source.Name == "MassTransit")
+            if (parent.Source.Name == "Meshmakers.Octo.DistributionEventHub")
             {
                 busSpans++;
             }

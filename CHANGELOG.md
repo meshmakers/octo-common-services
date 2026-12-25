@@ -15,6 +15,17 @@ entries are grouped by work item until a release assigns the version.
   change: a first announcement that cannot be sent no longer fails the start, the heartbeat repeats it. Docs:
   `docs/method-handler-sdk.md`.
 
+### Changed
+
+- **AB#11755** — The trace of a call over the bus now carries the event hub's own span source. The event hub (no longer on
+  MassTransit) writes the W3C trace context into the request envelope as `MT-Activity-Id`, the header MassTransit 8.5.12 used,
+  and starts the send and process spans of a command on the `ActivitySource` `Meshmakers.Octo.DistributionEventHub`;
+  `AddObservability()` subscribes to it and keeps `AddSource("MassTransit")` for replicas still on MassTransit during a
+  rolling update (one trace in both directions). **Behaviour change for operators:** the hub-side send/process spans of a
+  CK method call are no longer in the source `MassTransit`; a deployment that lists the span sources in
+  `OTEL_DOTNET_AUTO_TRACES_ADDITIONAL_SOURCES` adds `Meshmakers.Octo.DistributionEventHub` (and keeps `MassTransit` until no
+  replica runs on it). Docs: `docs/method-metrics.md`.
+
 ### Added
 
 - **AB#11311** — `AddObservability()` exports the meter `Meshmakers.Octo.DistributionEventHub`: the gauge

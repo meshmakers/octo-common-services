@@ -57,6 +57,34 @@ public class ActivitySourceRegistrationTests
         Assert.True(source.HasListeners());
     }
 
+    /// <summary>AB#11755: the spans of the event hub's command path (the source that replaced MassTransit's on the hub side) are exported.</summary>
+    [Fact]
+    public void DistributionEventHubSource_IsRegistered()
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.AddObservability();
+
+        using var host = builder.Build();
+        _ = host.Services.GetRequiredService<TracerProvider>();
+
+        using var source = new ActivitySource("Meshmakers.Octo.DistributionEventHub");
+        Assert.True(source.HasListeners());
+    }
+
+    /// <summary>AB#11755: the spans of the event hub's Wolverine events are exported, in one trace with MassTransit's.</summary>
+    [Fact]
+    public void WolverineSource_IsRegistered()
+    {
+        var builder = Host.CreateApplicationBuilder();
+        builder.AddObservability();
+
+        using var host = builder.Build();
+        _ = host.Services.GetRequiredService<TracerProvider>();
+
+        using var source = new ActivitySource("Wolverine");
+        Assert.True(source.HasListeners());
+    }
+
     /// <summary>AB#6920: the method host's call and handler spans (source = meter name) are exported.</summary>
     [Fact]
     public void MethodsSource_IsRegistered()

@@ -21,8 +21,8 @@ namespace Meshmakers.Octo.Services.Contracts.DistributionEventHub.Commands.Paylo
 /// them and they arrive null, a new producer sets them and an old consumer ignores them.
 /// </para>
 /// <para>
-/// 🔴 Every member has to be writable by System.Text.Json, which is the serializer MassTransit uses
-/// on the distribution event hub. This is the AB#5136 lesson: <c>SendNotificationsRequest</c>
+/// 🔴 Every member has to be writable by System.Text.Json, which is the serializer of the
+/// distribution event hub's message envelope. This is the AB#5136 lesson: <c>SendNotificationsRequest</c>
 /// carried a get-only collection next to a parameterized constructor, so the consumer deserialized
 /// it as EMPTY and identity's OTP / welcome / reset mails were published but never delivered — with
 /// no error anywhere, only a pipeline that "completed" in under a millisecond. Init accessors are
