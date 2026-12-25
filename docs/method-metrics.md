@@ -8,7 +8,8 @@ applies_to: src/Methods/Metrics/**, src/Observability/ObservabilityBuilder.cs
 An operator sees the rate, duration and failures of method calls per method, and follows one call from the gateway over
 the event hub into the handler in a single trace. Everything is on the meter and the span source named
 `Meshmakers.Octo.Methods`; both are subscribed by `AddObservability()` (`ObservabilityBuilder`), together with the
-`MassTransit` span source that carries the trace over the bus.
+event hub's span source `Meshmakers.Octo.DistributionEventHub` that carries the trace over the bus (and `MassTransit`, for
+replicas that still run on MassTransit 8.5.12 during a rolling update).
 
 ## Meter `Meshmakers.Octo.Methods`
 
@@ -73,13 +74,18 @@ Spans (source `Meshmakers.Octo.Methods`, tags `ck.method.id`, `ck.method.transpo
 | Span | Where | Notes |
 |------|-------|-------|
 | `CK method call` (Client) | the pipeline of the calling service | one per call; tag `ck.method.outcome` is set when the call ends; child of the span of the gateway request |
-| `CK method handle` (Consumer / Internal) | the bus consumer of the handler host, or the in-process handler | child of the MassTransit process span (bus) or of the call span (in-process) |
+| `CK method handle` (Consumer / Internal) | the bus consumer of the handler host, or the in-process handler | child of the event hub's process span (bus) or of the call span (in-process) |
 
-Over the bus the chain is: gateway request span, `CK method call`, MassTransit send, MassTransit process, `CK method handle`;
-all with the same trace id. MassTransit writes the trace context into the message when the `MassTransit` activity source
-has a listener, which `AddObservability()` ensures. In a cluster the span sources must also be listed in
-`OTEL_DOTNET_AUTO_TRACES_ADDITIONAL_SOURCES` (charts) so that the injected exporter picks them up; add `MassTransit` and
-`Meshmakers.Octo.Methods` there.
+Over the bus the chain is: gateway request span, `CK method call`, event hub send (`<exchange> send`, Producer), event hub process
+(`<queue> process`, Consumer), `CK method handle`; all with the same trace id. The event hub writes the W3C trace context of its
+send span into the request envelope and the AMQP headers under the name MassTransit 8.5.12 used (`MT-Activity-Id`, plus the
+hub's own `MT-Activity-Tracestate`) and restores it on the receiving side, when its `Meshmakers.Octo.DistributionEventHub` activity
+source has a listener, which `AddObservability()` ensures. Between a replica on MassTransit 8.5.12 and one on the event hub
+the trace is the same, in both directions (the spans of the MassTransit side come from its `MassTransit` source, which stays
+subscribed). The source name changed with AB#11755: spans formerly named by the `MassTransit` source on the hub side are now
+in `Meshmakers.Octo.DistributionEventHub`. In a cluster the span sources must also be listed in
+`OTEL_DOTNET_AUTO_TRACES_ADDITIONAL_SOURCES` (charts) so that the injected exporter picks them up; add
+`Meshmakers.Octo.DistributionEventHub` (keep `MassTransit` until every replica has left MassTransit) and `Meshmakers.Octo.Methods` there.
 
 Verified by `CkMethodTraceAndMetricsBusTests` (private RabbitMQ, in-memory exporter; the test fails without the source) and
 `CkMethodMetricsTests` (meter listener per outcome and transport, refused duplicates by reason, canary on every label).
@@ -114,9 +120,9 @@ tests `tests/Methods.Tests/Metrics/CkMethodMetricsTests.cs`, `tests/Methods.Inte
   `ck.method.audit.failures`; tenant is not needed to see which method fails). Bounded values: unknown transport -> `other`; an outcome that is neither
   `SUCCESS`/`ACCEPTED`/`CALLER_CANCELLED` nor a platform code nor a well-formed declared code -> `invalid_code`; after 1000 distinct `method_id`
   values per process further ids -> `other` (`CkMethodLabelBudget`; a forging caller cannot grow the series). Canary test: all labels, instrument names.
-- **Traces.** `ObservabilityBuilder` adds `AddSource("MassTransit")`: MassTransit then creates send/process spans and carries the W3C context in the message,
+- **Traces.** `ObservabilityBuilder` adds `AddSource("Meshmakers.Octo.DistributionEventHub")` (and still `AddSource("MassTransit")` for replicas on MassTransit): the event hub then creates send/process spans and carries the W3C context in the message (`MT-Activity-Id`),
   so the handler joins the gateway's trace. Spans of `Meshmakers.Octo.Methods` (`CkMethodTelemetry`): `CK method call` (Client; the dispatcher side, the
   pipeline's one span, tags `ck.method.id`, `ck.method.transport`, `ck.method.outcome`) and `CK method handle` (Consumer on the bus consumer, Internal for
-  in-process); no parameters, results or tokens in tags. Chain over the bus: gateway span > `CK method call` > MassTransit send > MassTransit process > `CK method handle`.
+  in-process); no parameters, results or tokens in tags. Chain over the bus: gateway span > `CK method call` > event hub send > event hub process > `CK method handle`.
   Test `CkMethodTraceAndMetricsBusTests.CallOverTheBus_IsOneTrace_...` (private RabbitMQ, the tracer provider is the one `AddObservability()` builds, in-memory
-  exporter; fails when the `MassTransit` source is removed). Like the other sources it must also be in `OTEL_DOTNET_AUTO_TRACES_ADDITIONAL_SOURCES` in the charts to leave a pod through the injector.
+  exporter; fails when the `Meshmakers.Octo.DistributionEventHub` source is removed). Like the other sources it must also be in `OTEL_DOTNET_AUTO_TRACES_ADDITIONAL_SOURCES` in the charts to leave a pod through the injector.

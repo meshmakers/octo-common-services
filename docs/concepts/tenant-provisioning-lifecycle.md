@@ -55,7 +55,7 @@ Grounded inventory of the current infrastructure:
 
 | Capability | Status | Reuse / Note |
 |---|---|---|
-| Message bus = **MassTransit + RabbitMQ** | ✅ present | Supports retry, redelivery, DLQ, request/response natively — currently **not wired** for lifecycle. `CreateIdentityDataCommandRequest` already uses `CommandClient` request/response. |
+| Message bus = **event hub on RabbitMQ** (Wolverine since AB#11755, MassTransit before) | ✅ present | Supports retry, redelivery, DLQ, request/response natively — currently **not wired** for lifecycle. `CreateIdentityDataCommandRequest` already uses `CommandClient` request/response. |
 | **Correlation ID** on every tenant op | ✅ present | `PosCreateTenant(TenantId, CorrelationId, Timestamp)`, `TenantDeletionHandle.CorrelationId`. Reuse as the saga key. |
 | Pre/Post lifecycle broadcast events | ✅ present | `DistributedTenantNotifications` — natural hooks to create/advance saga records. |
 | Consumer-side idempotency (existence checks) | ✅ present | `CreateIdentityDataCommandRequestConsumer` inserts only if absent; blueprint seed + role-restore are idempotent. |
