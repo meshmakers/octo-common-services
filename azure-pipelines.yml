@@ -77,7 +77,7 @@ variables:
   - name: solutionFile
     value: 'Octo.Common.Services.sln'
   - name: artifactsFrameworkVersion
-    value: 'net10.0'
+    value: 'net11.0'
   - name: buildConfiguration
     value: 'Release'
   - name: buildPlatform
