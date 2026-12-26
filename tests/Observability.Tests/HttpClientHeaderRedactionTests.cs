@@ -57,10 +57,14 @@ public class HttpClientHeaderRedactionTests
     public async Task WithoutAddObservability_TheFrameworkLogsRawValuesInStructuredState()
     {
         // Control: the leak exists and the capture sees it, so the other tests cannot pass vacuously.
+        // .NET 11 redacts header values by default in message and structured state (observed: "Authorization=*"),
+        // so a host must opt out explicitly, as the redaction tests below do, to get the raw values logged.
         var logs = new CapturingLoggerProvider();
         var builder = Host.CreateApplicationBuilder();
         ConfigureLogging(builder, logs);
-        builder.Services.AddHttpClient(ClientName).ConfigurePrimaryHttpMessageHandler(() => new StubHandler());
+        builder.Services.AddHttpClient(ClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => new StubHandler())
+            .RedactLoggedHeaders(_ => false);
         using var host = builder.Build();
 
         await SendProbeAsync(host);
