@@ -156,11 +156,16 @@ access token. RabbitMQ returned it unroutable and did not store it, but it had r
 * **Broker return asks for discovery.** When the broker returns a send the registry still listed (no queue bound), the dispatcher expires
   the entries and publishes a discovery request; live handlers answer within milliseconds, so calls succeed again as soon as the handler's
   queue is bound, not with its next heartbeat (up to 15 s). While calls wait in that hand-over the request is repeated once per second.
-  A handler that answers but whose queue stays unbound is returned a second time and then refused at once until its next heartbeat.
+  A request may reach nobody while the handler is still reconnecting, so a call refused before the send asks again (AB#11786): while
+  the last entry of the method ended with a returned send, from 5 s to 5 min after that end, at most once per 5 s per method and once
+  per second per dispatcher overall (a hot loop of refused calls publishes no more than that). A handler that answers but whose queue
+  stays unbound is returned a second time and its calls are then refused at once; it is asked again every 5 s, so one call per 5 s
+  reaches the broker until its queue is bound. Withdrawn, expired and never announced methods ask nothing (their handler announces
+  itself when it starts). The constants are `CkMethodHandlerDiscoveryRequester.RefusalInterval` (5 s) and `RefusalWindow` (5 min).
 * **A live entry is not a guarantee.** The send stays mandatory. A handler that crashed (no withdrawal) stays live for at most its TTL; the
   first call in that window is sent and returned by the broker (`no-live-handler`), the entry is expired (`NoQueueBound`) and every
-  further call is refused before the send. This window (one call per crashed instance, at most the TTL) is the remaining case in which a
-  request reaches the broker without a consumer; the log line the event hub writes for it holds the address, message id and type only,
+  further call is refused before the send. This window (one call per crashed instance, at most the TTL) and a live handler whose queue
+  stays unbound (one call per 5 s, above) are the remaining cases in which a request reaches the broker without a consumer; the log line the event hub writes for it holds the address, message id and type only,
   never the body.
 * **Races.** A handler that starts announces itself only after its endpoint accepts messages; a call in the milliseconds before the
   announcement arrives is refused (safe direction, the caller may retry). A graceful stop withdraws before the endpoints go, so new calls
