@@ -19,7 +19,8 @@ namespace Meshmakers.Octo.Services.Methods.Dispatching;
 ///     call is refused as <c>METHOD_HANDLER_NOT_AVAILABLE</c> / <c>no-live-handler</c> without touching the broker.
 ///     Right after the last handler of a method went away the call first waits a bounded hand-over time for a new
 ///     announcement (<see cref="CkMethodDispatcherOptions.HandlerHandOver" />), and a send the broker returned asks every
-///     handler to announce itself again (<see cref="CkMethodHandlerDiscoveryRequester" />).
+///     handler to announce itself again (<see cref="CkMethodHandlerDiscoveryRequester" />); calls refused after such a
+///     return ask again, throttled per method (AB#11786).
 /// </summary>
 internal sealed class CkMethodDispatcher(
     ICkMethodDeclaringElementResolver resolver,
@@ -211,6 +212,7 @@ internal sealed class CkMethodDispatcher(
             live = await WaitForLiveHandlerAsync(request, cancellationToken).ConfigureAwait(false);
             if (live.Count == 0)
             {
+                RequestDiscoveryAfterRefusal(request);
                 return NotAvailable(request, ReasonNoLiveHandler);
             }
 
@@ -410,6 +412,39 @@ internal sealed class CkMethodDispatcher(
         }
 
         return (Earliest(until, request.DeadlineUtc), asking, true);
+    }
+
+    /// <summary>
+    ///     AB#11786: a call refused before the send asks the handlers to announce themselves again when the last entry of
+    ///     the method ended with a returned send (no queue bound) at least
+    ///     <see cref="CkMethodHandlerDiscoveryRequester.RefusalInterval" /> and at most
+    ///     <see cref="CkMethodHandlerDiscoveryRequester.RefusalWindow" /> ago. The request of the return itself (and those of
+    ///     the hand-over) may have gone out while the handler was still reconnecting; without this the handler stayed
+    ///     unknown until its next heartbeat. The return's own request counts as the first; at most one request per method per
+    ///     <see cref="CkMethodHandlerDiscoveryRequester.RefusalInterval" /> and one per
+    ///     <see cref="CkMethodHandlerDiscoveryRequester.MinInterval" /> overall, so a hot loop of refused calls cannot flood
+    ///     the broker. A method that was withdrawn, expired or never announced asks nothing: its handler announces itself
+    ///     when it starts.
+    /// </summary>
+    private void RequestDiscoveryAfterRefusal(CkMethodRequest request)
+    {
+        if (discovery == null)
+        {
+            return;
+        }
+
+        // the return asked itself when it ended the entry: the first request of a refused call follows one interval later
+        var ended = registry.GetLastEnded(request.MethodId);
+        var sinceEnd = ended is { NoQueueBound: true }
+            ? timeProvider.GetUtcNow().UtcDateTime - ended.Value.EndedUtc
+            : TimeSpan.MinValue;
+        if (sinceEnd < CkMethodHandlerDiscoveryRequester.RefusalInterval ||
+            sinceEnd > CkMethodHandlerDiscoveryRequester.RefusalWindow)
+        {
+            return;
+        }
+
+        discovery.RequestAfterRefusal(CkMethodHandlerRegistry.Normalize(request.MethodId));
     }
 
     private static DateTime Earliest(DateTime a, DateTime b) => a < b ? a : b;
