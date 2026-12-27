@@ -76,8 +76,10 @@ public class HttpClientHeaderRedactionTests
     public async Task AddObservability_AtTrace_RedactsEveryHeaderValueAndTheQuery_InMessageAndStructuredState()
     {
         var logs = new CapturingLoggerProvider();
+        // The framework redacts by default on .NET 11: opt out on its side so that only our filter can redact here.
         using var host = BuildHost(logs, services => services.AddHttpClient(ClientName)
-            .ConfigurePrimaryHttpMessageHandler(() => new StubHandler()));
+            .ConfigurePrimaryHttpMessageHandler(() => new StubHandler())
+            .RedactLoggedHeaders(_ => false));
 
         await SendProbeAsync(host);
 
@@ -151,6 +153,7 @@ public class HttpClientHeaderRedactionTests
         var logs = new CapturingLoggerProvider();
         using var host = BuildHost(logs, services => services.AddHttpClient(ClientName)
             .ConfigurePrimaryHttpMessageHandler(() => new StubHandler())
+            .RedactLoggedHeaders(_ => false) // framework opt-out, so that only our filter can redact (.NET 11 default)
             .RemoveAllLoggers()
             .AddDefaultLogger());
 
@@ -183,6 +186,7 @@ public class HttpClientHeaderRedactionTests
         var logs = new CapturingLoggerProvider();
         using var host = BuildHost(logs, services => services.AddHttpClient(ClientName)
             .ConfigurePrimaryHttpMessageHandler(() => new StubHandler())
+            .RedactLoggedHeaders(_ => false) // framework opt-out, so that only our filter can redact (.NET 11 default)
             .AddLogger(_ => custom));
 
         await SendProbeAsync(host);
