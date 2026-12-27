@@ -1316,6 +1316,221 @@ public class CkMethodDispatcherTests
         Assert.DoesNotContain("broker gone", log.Message); // the type only
     }
 
+    // AB#11786 invariant: while a method whose last entry ended with a returned send has no live handler, its refused
+    // calls ask for discovery again, at most once per RefusalInterval per method (and once per MinInterval overall) and
+    // only within RefusalWindow after that end. Abuse case: a hot loop of refused calls must not flood the broker.
+
+    /// <summary>Waits until the background publish of the requester is over, so the next request is not held back by it.</summary>
+    private async Task WaitForDiscoveryIdleAsync()
+    {
+        var until = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (_discovery!.InFlight && DateTime.UtcNow < until)
+        {
+            await Task.Delay(5, TestContext.Current.CancellationToken);
+        }
+
+        Assert.False(_discovery.InFlight);
+    }
+
+    /// <summary>A returned send whose discovery request reached nobody, and the hand-over after it ran out.</summary>
+    private async Task<CkMethodDispatcher> AfterAReturnNobodyAnsweredAsync()
+    {
+        AfterWarmUp();
+        BusThrows(new CommandNotRoutableException()); // the handler is reconnecting: its queue is not bound
+        var dispatcher = Dispatcher();
+        await dispatcher.InvokeAsync(Request(), TestContext.Current.CancellationToken);
+        await WaitForDiscoveryRequestsAsync(1); // published while the handler could not hear it
+        await WaitForDiscoveryIdleAsync();
+        // past the hand-over, and one RefusalInterval after the return (its own request counts as the first)
+        Assert.True(CkMethodHandlerDiscoveryRequester.RefusalInterval > _options.HandlerHandOver);
+        _time.Advance(CkMethodHandlerDiscoveryRequester.RefusalInterval);
+        return dispatcher;
+    }
+
+    [Fact]
+    public async Task Refusal_AfterTheHandOverOfAReturn_AsksForDiscoveryAgain_AndAHandlerThatReconnectedLateIsFound()
+    {
+        var dispatcher = await AfterAReturnNobodyAnsweredAsync();
+
+        var refused = dispatcher.InvokeAsync(Request(), TestContext.Current.CancellationToken);
+        Assert.True(refused.IsCompleted); // after the hand-over: refused at once, as before
+        Assert.Equal("no-live-handler", (await refused).Error!.Parameters[CkMethodErrorParameters.Reason]);
+        await WaitForDiscoveryRequestsAsync(2); // but it asked again
+
+        // the handler has reconnected meanwhile and answers this request, its queue is bound
+        BusReturns(CkMethodResponse.Succeeded(Guid.Empty, DefaultInstance));
+        AnnounceDefaultHandler();
+        var response = await dispatcher.InvokeAsync(Request(), TestContext.Current.CancellationToken);
+
+        Assert.True(response.Success);
+        Assert.Equal(2, Sends());
+    }
+
+    [Fact]
+    public async Task Refusal_HotLoop_AsksAtMostOncePerRefusalInterval_AndSendsNothing()
+    {
+        var dispatcher = await AfterAReturnNobodyAnsweredAsync();
+        var step = TimeSpan.FromSeconds(1);
+        const int rounds = 30;
+        const int perRound = 1000;
+
+        for (var round = 0; round < rounds; round++)
+        {
+            await WaitForDiscoveryIdleAsync(); // the global throttle must not be what holds a request back
+            for (var i = 0; i < perRound; i++)
+            {
+                var call = dispatcher.InvokeAsync(Request(), TestContext.Current.CancellationToken);
+                Assert.True(call.IsCompleted);
+                Assert.False((await call).Success);
+            }
+
+            _time.Advance(step);
+        }
+
+        await WaitForDiscoveryIdleAsync();
+        // 30 000 refused calls in 30 s: the request of the return plus one per RefusalInterval (rounds 0, 5, 10, ...)
+        var expected = 1 + (int)Math.Ceiling(rounds * step / CkMethodHandlerDiscoveryRequester.RefusalInterval);
+        Assert.Equal(expected, DiscoveryRequests());
+        Assert.Equal(1, Sends()); // nothing of the refused calls reached the broker
+    }
+
+    [Fact]
+    public async Task Refusal_ManyMethods_HotLoop_IsBoundedByTheGlobalInterval()
+    {
+        AfterWarmUp();
+        BusThrows(new CommandNotRoutableException());
+        var methods = Enumerable.Range(0, 50).Select(i => $"System.Identity/User.Method{i}-1").ToList();
+        _registry.OnAnnounced(new CkMethodHandlerAnnounced(Guid.NewGuid(), Now)
+            { ServiceName = "device", InstanceId = "d", MethodIds = methods, TtlSeconds = 3600 });
+        var dispatcher = Dispatcher();
+        foreach (var method in methods)
+        {
+            await dispatcher.InvokeAsync(Request(methodId: method), TestContext.Current.CancellationToken); // one return each
+        }
+
+        await WaitForDiscoveryIdleAsync();
+        _time.Advance(CkMethodHandlerDiscoveryRequester.RefusalInterval); // past the hand-over and the first interval
+        var before = DiscoveryRequests();
+
+        for (var i = 0; i < 100; i++)
+        {
+            foreach (var method in methods)
+            {
+                Assert.False((await dispatcher.InvokeAsync(Request(methodId: method), TestContext.Current.CancellationToken))
+                    .Success);
+            }
+        }
+
+        await WaitForDiscoveryIdleAsync();
+        // 5000 refused calls of 50 methods at one instant: one broadcast reaches every handler, so one request
+        Assert.Equal(before + 1, DiscoveryRequests());
+        Assert.Equal(methods.Count, Sends());
+    }
+
+    [Fact]
+    public async Task Refusal_AfterTheRefusalWindow_AsksNoMore()
+    {
+        var dispatcher = await AfterAReturnNobodyAnsweredAsync();
+        _time.Advance(CkMethodHandlerDiscoveryRequester.RefusalWindow); // the handler is gone for good
+
+        for (var i = 0; i < 100; i++)
+        {
+            Assert.False((await dispatcher.InvokeAsync(Request(), TestContext.Current.CancellationToken)).Success);
+            _time.Advance(CkMethodHandlerDiscoveryRequester.RefusalInterval);
+        }
+
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.Equal(1, DiscoveryRequests());
+    }
+
+    [Theory]
+    [InlineData("withdrawn")]
+    [InlineData("expired")]
+    public async Task Refusal_OfAWithdrawnOrExpiredMethod_AsksNothing(string how)
+    {
+        AfterWarmUp();
+        string method;
+        if (how == "withdrawn")
+        {
+            WithoutDefaultHandler();
+            method = RemoteMethod;
+        }
+        else
+        {
+            _registry.OnAnnounced(new CkMethodHandlerAnnounced(Guid.NewGuid(), Now)
+                { ServiceName = "device", InstanceId = "d", MethodIds = [UnannouncedMethod], TtlSeconds = 45 });
+            _time.Advance(TimeSpan.FromSeconds(45));
+            method = UnannouncedMethod;
+        }
+
+        AfterTheHandOver();
+        for (var i = 0; i < 20; i++)
+        {
+            Assert.False((await Dispatcher().InvokeAsync(Request(methodId: method), TestContext.Current.CancellationToken))
+                .Success);
+            _time.Advance(CkMethodHandlerDiscoveryRequester.RefusalInterval);
+        }
+
+        await Task.Delay(100, TestContext.Current.CancellationToken);
+        Assert.Equal(0, DiscoveryRequests());
+        Assert.Equal(0, Sends());
+    }
+
+    [Fact]
+    public async Task Refusal_AHandlerThatAnswersButStaysUnbound_IsSentAtMostOncePerRefusalInterval()
+    {
+        AfterWarmUp();
+        BusThrows(new CommandNotRoutableException()); // the process answers every request, its queue stays unbound
+        var dispatcher = Dispatcher();
+        await dispatcher.InvokeAsync(Request(), TestContext.Current.CancellationToken);
+        await WaitForDiscoveryRequestsAsync(1);
+        await WaitForDiscoveryIdleAsync();
+        AfterTheHandOver();
+
+        var duration = TimeSpan.FromSeconds(60);
+        var step = TimeSpan.FromMilliseconds(500);
+        var published = DiscoveryRequests();
+        for (var elapsed = TimeSpan.Zero; elapsed < duration; elapsed += step)
+        {
+            await WaitForDiscoveryIdleAsync();
+            for (var i = 0; i < 20; i++)
+            {
+                Assert.False((await dispatcher.InvokeAsync(Request(), TestContext.Current.CancellationToken)).Success);
+            }
+
+            await WaitForDiscoveryIdleAsync();
+            if (DiscoveryRequests() > published)
+            {
+                published = DiscoveryRequests();
+                AnnounceDefaultHandler(); // its answer: live again until the next return
+            }
+
+            _time.Advance(step);
+        }
+
+        var perInterval = (int)Math.Ceiling(duration / CkMethodHandlerDiscoveryRequester.RefusalInterval);
+        Assert.InRange(DiscoveryRequests(), 2, 1 + perInterval);
+        Assert.InRange(Sends(), 2, 1 + perInterval); // one returned send per answer, not one per call
+    }
+
+    [Fact]
+    public void RequestAfterRefusal_RemembersAtMostMaxTrackedRefusalsMethods()
+    {
+        var requester = new CkMethodHandlerDiscoveryRequester(_eventHub, _time,
+            NullLogger<CkMethodHandlerDiscoveryRequester>.Instance);
+        for (var i = 0; i < CkMethodHandlerDiscoveryRequester.MaxTrackedRefusals; i++)
+        {
+            Assert.True(requester.RequestAfterRefusal($"m{i}"));
+        }
+
+        Assert.False(requester.RequestAfterRefusal("one-too-many")); // all intervals still run
+        Assert.False(requester.RequestAfterRefusal("m0"));
+
+        _time.Advance(CkMethodHandlerDiscoveryRequester.RefusalInterval);
+        Assert.True(requester.RequestAfterRefusal("one-too-many")); // the expired ones are forgotten
+        Assert.True(requester.RequestAfterRefusal("m0"));
+    }
+
 
     private sealed class LambdaFilter(int order,
         Func<CkMethodInvocationContext, CkMethodInvocationDelegate, Task<CkMethodResponse>> run) : ICkMethodInvocationFilter

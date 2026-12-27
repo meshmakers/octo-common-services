@@ -7,6 +7,15 @@ entries are grouped by work item until a release assigns the version.
 
 ### Fixed
 
+- **AB#11786** — A CK method handler that reconnects to the broker after the dispatcher's first discovery request is found again
+  without waiting for its next heartbeat. Before, only the first send the broker returned (and the waits of the hand-over) asked
+  the handlers to announce themselves; a handler still reconnecting then stayed unknown and every call failed with
+  `METHOD_HANDLER_NOT_AVAILABLE` until its heartbeat (up to the heartbeat interval). Now a call refused before the send asks
+  again while the method's last entry ended with a returned send: from 5 s to 5 min after that end, at most once per 5 s per
+  method and once per second overall, so a hot loop of refused calls cannot flood the broker. A handler that answers but whose
+  queue stays unbound is sent one call per 5 s instead of none until its heartbeat. Withdrawn, expired and never announced
+  methods ask nothing. Docs: `docs/method-handler-sdk-delivery.md`.
+
 - **AB#11350** — A service announces its CK methods again after a broker outage without a restart. An announcement has a time
   limit of 10 s and is repeated 2 s after a failure; before, one publish that never returned ended the heartbeat for good. New
   public `CkMethodAnnouncementPublisher` and `AddCkMethodAnnouncements()` (included in `AddCkMethodHandlers`), one warning per
