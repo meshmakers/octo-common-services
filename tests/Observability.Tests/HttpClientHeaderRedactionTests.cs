@@ -57,10 +57,14 @@ public class HttpClientHeaderRedactionTests
     public async Task WithoutAddObservability_TheFrameworkLogsRawValuesInStructuredState()
     {
         // Control: the leak exists and the capture sees it, so the other tests cannot pass vacuously.
+        // .NET 11 redacts header values by default in message and structured state (observed: "Authorization=*"),
+        // so a host must opt out explicitly, as the redaction tests below do, to get the raw values logged.
         var logs = new CapturingLoggerProvider();
         var builder = Host.CreateApplicationBuilder();
         ConfigureLogging(builder, logs);
-        builder.Services.AddHttpClient(ClientName).ConfigurePrimaryHttpMessageHandler(() => new StubHandler());
+        builder.Services.AddHttpClient(ClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => new StubHandler())
+            .RedactLoggedHeaders(_ => false);
         using var host = builder.Build();
 
         await SendProbeAsync(host);
@@ -72,8 +76,10 @@ public class HttpClientHeaderRedactionTests
     public async Task AddObservability_AtTrace_RedactsEveryHeaderValueAndTheQuery_InMessageAndStructuredState()
     {
         var logs = new CapturingLoggerProvider();
+        // The framework redacts by default on .NET 11: opt out on its side so that only our filter can redact here.
         using var host = BuildHost(logs, services => services.AddHttpClient(ClientName)
-            .ConfigurePrimaryHttpMessageHandler(() => new StubHandler()));
+            .ConfigurePrimaryHttpMessageHandler(() => new StubHandler())
+            .RedactLoggedHeaders(_ => false));
 
         await SendProbeAsync(host);
 
@@ -147,6 +153,7 @@ public class HttpClientHeaderRedactionTests
         var logs = new CapturingLoggerProvider();
         using var host = BuildHost(logs, services => services.AddHttpClient(ClientName)
             .ConfigurePrimaryHttpMessageHandler(() => new StubHandler())
+            .RedactLoggedHeaders(_ => false) // framework opt-out, so that only our filter can redact (.NET 11 default)
             .RemoveAllLoggers()
             .AddDefaultLogger());
 
@@ -179,6 +186,7 @@ public class HttpClientHeaderRedactionTests
         var logs = new CapturingLoggerProvider();
         using var host = BuildHost(logs, services => services.AddHttpClient(ClientName)
             .ConfigurePrimaryHttpMessageHandler(() => new StubHandler())
+            .RedactLoggedHeaders(_ => false) // framework opt-out, so that only our filter can redact (.NET 11 default)
             .AddLogger(_ => custom));
 
         await SendProbeAsync(host);

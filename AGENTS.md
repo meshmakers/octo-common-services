@@ -6,7 +6,7 @@ changing the code it covers.
 ## What this repo is
 
 Shared .NET infrastructure libraries used across all OctoMesh backend services. See `README.md`
-for the published package list. Targets .NET 10, DebugL for local development.
+for the published package list. Targets .NET 11, DebugL for local development.
 
 ## Read before you change
 

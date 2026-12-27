@@ -19,7 +19,7 @@ logs and traces. It gives F3.4 / Phase 3 an exit on evidence and lets every late
 
 Everything runs in process or against private Testcontainers (RabbitMQ, MongoDB). No shared stack, no test-2. Tokens are generated
 per run with a throw-away RSA key and a fake identity service. Each run writes its table to `adversarial-results.md` next to the
-test assembly (`bin/<Configuration>/net10.0/`).
+test assembly (`bin/<Configuration>/net11.0/`).
 
 The bus suite has three parties on one broker: the **handler host** (token validation on, audience configured), the **gateway**
 (dispatcher, authorization filter band 200, audit probe band 100; the HTTP principal is in `CkMethodPrincipalScope`) and the

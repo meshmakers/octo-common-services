@@ -44,7 +44,7 @@
         <!-- where the hard-kill scenario finds the worker it starts as a child process -->
         <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
             <_Parameter1>WorkerDll</_Parameter1>
-            <_Parameter2>$(MSBuildProjectDirectory)/../Methods.Measurements.Worker/bin/$(Configuration)/net10.0/Methods.Measurements.Worker.dll</_Parameter2>
+            <_Parameter2>$(MSBuildProjectDirectory)/../Methods.Measurements.Worker/bin/$(Configuration)/net11.0/Methods.Measurements.Worker.dll</_Parameter2>
         </AssemblyAttribute>
         <Using Include="Xunit" />
     </ItemGroup>
